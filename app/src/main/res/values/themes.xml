@@ -1,0 +1,10 @@
+<resources>
+    <style name="Theme.SmartV2Ray" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0B1118</item>
+        <item name="android:statusBarColor">#0B1118</item>
+        <item name="android:navigationBarColor">#0B1118</item>
+        <item name="android:colorPrimary">#56D6B0</item>
+        <item name="android:colorAccent">#56D6B0</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

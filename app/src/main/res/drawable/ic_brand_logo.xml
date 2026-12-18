@@ -1,0 +1,22 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <!-- Outer shield -->
+    <path
+        android:fillColor="#11222B"
+        android:strokeColor="#56D6B0"
+        android:strokeWidth="3.2"
+        android:pathData="M48,10 L18,23 V46 C18,65.5 30.8,82.8 48,87.5 C65.2,82.8 78,65.5 78,46 V23 L48,10 Z" />
+    <!-- Inner shield accent -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#79BFEA"
+        android:strokeWidth="1.5"
+        android:pathData="M48,16 L24,26.5 V46 C24,62.3 34.4,76.8 48,81 C61.6,76.8 72,62.3 72,46 V26.5 L48,16 Z" />
+    <!-- Lightning bolt -->
+    <path
+        android:fillColor="#56D6B0"
+        android:pathData="M53.5,24 L36,50.5 H46.5 L42.5,72 L60,45.5 H49.5 L53.5,24 Z" />
+</vector>

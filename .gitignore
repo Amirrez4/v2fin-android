@@ -1,0 +1,13 @@
+*.iml
+.gradle
+/local.properties
+/.idea
+.DS_Store
+/build
+/app/build
+/captures
+app/src/main/jniLibs/
+app/src/main/assets/rules/*.srs
+.kotlin/
+smartv2ray_telemetry_export.csv
+*.csv

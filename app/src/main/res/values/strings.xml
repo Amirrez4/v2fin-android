@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">V2Fin</string>
+    <string name="tile_vpn_label">V2Fin VPN</string>
+    <string name="vpn_connected_status">متصل</string>
+    <string name="vpn_connecting_status">در حال اتصال</string>
+    <string name="vpn_disconnected_status">قطع</string>
+</resources>

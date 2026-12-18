@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <exclude domain="sharedpref" path="smart_v2ray_prefs.xml" />
+    <exclude domain="file" path="singbox_config.json" />
+    <exclude domain="file" path="singbox_bg_probe.json" />
+    <exclude domain="file" path="tproxy.yml" />
+</full-backup-content>
