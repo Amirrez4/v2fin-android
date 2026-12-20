@@ -1,0 +1,1 @@
+V2Fin is an open-source Android client with carrier-aware instant connection, automatic background server sync (no manual config imports), smart regional direct bypass presets, and clean bilingual EN/FA UI with dynamic Light/Dark/System themes.

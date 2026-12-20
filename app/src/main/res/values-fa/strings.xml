@@ -1,0 +1,74 @@
+<resources>
+    <string name="app_name">V2Fin</string>
+    <string name="tile_vpn_label">V2Fin</string>
+    <string name="tab_connect">اتصال</string>
+    <string name="tab_usage">مصرف</string>
+    <string name="tab_wallet">کیف پول</string>
+    <string name="tab_settings">تنظیمات</string>
+
+    <string name="status_connected">متصل</string>
+    <string name="status_connecting">در حال اتصال…</string>
+    <string name="status_disconnected">قطع</string>
+    <string name="tap_to_connect">برای اتصال لمس کنید</string>
+    <string name="tap_to_disconnect">برای قطع اتصال لمس کنید</string>
+    <string name="location_finland">فنلاند (FI)</string>
+    <string name="auto_sync_active">همگام‌سازی خودکار فعال · بدون ایمپورت دستی</string>
+    <string name="carrier_label">اپراتور</string>
+    <string name="best_route_label">بهترین مسیر</string>
+    <string name="latency_ms">%1$d میلی‌ثانیه</string>
+
+    <string name="usage_title">وضعیت سرویس و مصرف</string>
+    <string name="usage_remaining">باقی‌مانده</string>
+    <string name="usage_used">مصرف‌شده</string>
+    <string name="usage_unlimited">نامحدود (مصرف منصفانه)</string>
+    <string name="usage_range_7d">۷ روز</string>
+    <string name="usage_range_30d">۳۰ روز</string>
+    <string name="usage_range_custom">بازه دلخواه</string>
+    <string name="usage_download">دانلود</string>
+    <string name="usage_upload">آپلود</string>
+    <string name="usage_refresh">بروزرسانی مصرف</string>
+
+    <string name="wallet_title">کیف پول و شارژ</string>
+    <string name="wallet_balance">موجودی</string>
+    <string name="wallet_topup_web">شارژ از طریق سایت</string>
+    <string name="wallet_topup_web_desc">پرداخت امن در مرورگر بدون نیاز به VPN</string>
+    <string name="wallet_crypto_title">پرداخت رمزارزی (۱۰٪ تخفیف)</string>
+    <string name="wallet_create_invoice">ساخت فاکتور</string>
+    <string name="wallet_memo_required">ممو (الزامی)</string>
+    <string name="wallet_copy">کپی</string>
+    <string name="wallet_copied">کپی شد</string>
+    <string name="wallet_receipt_title">ارسال رسید بانکی</string>
+    <string name="wallet_amount_irr">مبلغ (ریال)</string>
+    <string name="wallet_tracking_code">کد پیگیری</string>
+    <string name="wallet_submit_receipt">ثبت رسید</string>
+    <string name="wallet_referral_title">دعوت دوستان</string>
+    <string name="wallet_referral_desc">۱۰٪ پاداش برای هر بار شارژ کیف پول دوستان</string>
+    <string name="wallet_referral_share">اشتراک‌گذاری لینک دعوت</string>
+    <string name="wallet_plans_title">پلن‌ها (سرور فنلاند)</string>
+
+    <string name="settings_title">تنظیمات</string>
+    <string name="settings_language">زبان برنامه</string>
+    <string name="settings_theme">پوسته (تم)</string>
+    <string name="settings_system">هماهنگ با گوشی</string>
+    <string name="settings_light">روشن</string>
+    <string name="settings_dark">تاریک</string>
+    <string name="settings_english">English</string>
+    <string name="settings_persian">فارسی</string>
+    <string name="settings_bypass_title">عبور مستقیم اپ‌های داخلی</string>
+    <string name="settings_bypass_desc">اپ‌های بانکی و خدمات محلی بدون تونل متصل شوند</string>
+    <string name="settings_diagnostics">ارسال گزارش خطای پاکسازی‌شده</string>
+    <string name="settings_diagnostics_desc">بهبود پایداری بدون ارسال توکن، لینک یا IP</string>
+    <string name="settings_license">مجوز متن‌باز (GPL-3.0)</string>
+    <string name="settings_version">نسخه %1$s</string>
+    <string name="settings_sign_out">خروج از حساب</string>
+    <string name="settings_sync_now">همگام‌سازی فوری کانفیگ‌ها</string>
+
+    <string name="login_title">ورود به V2Fin</string>
+    <string name="login_subtitle">کانفیگ‌ها به‌صورت خودکار دریافت و آپدیت می‌شوند.</string>
+    <string name="login_username">نام کاربری</string>
+    <string name="login_password">رمز عبور</string>
+    <string name="login_button">ورود</string>
+    <string name="login_telegram">ورود سریع با تلگرام</string>
+    <string name="login_waiting_telegram">در انتظار تایید در تلگرام…</string>
+    <string name="login_error_empty">نام کاربری و رمز عبور را وارد کنید.</string>
+</resources>

@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -5,21 +7,61 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
+val localProps = Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+
+fun propOrEnv(key: String, default: String = ""): String {
+    return (localProps.getProperty(key) ?: System.getenv(key) ?: default).replace("\"", "\\\"")
+}
+
 android {
-    namespace = "com.smartv2ray.app"
+    namespace = "com.v2fin.app"
     compileSdk = 35
 
     defaultConfig {
         applicationId = "com.v2fin.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 3
-        versionName = "2.0.0"
+        versionCode = 4
+        versionName = "2.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
+
+        buildConfigField("String", "APP_VERSION", "\"2.1.0\"")
+    }
+
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("direct") {
+            dimension = "distribution"
+            val apiBase = propOrEnv("V2FIN_API_BASE_URL", "https://tarazyar.top")
+            val portalBase = propOrEnv("V2FIN_PORTAL_BASE_URL", "https://tarazyar.top/portal")
+            val tgBot = propOrEnv("V2FIN_TELEGRAM_BOT", "v2Fin_bot")
+            buildConfigField("String", "FLAVOR_NAME", "\"direct\"")
+            buildConfigField("boolean", "ENABLE_DEFAULT_DIAGNOSTICS", "true")
+            buildConfigField("String", "DEFAULT_API_BASE_URL", "\"$apiBase\"")
+            buildConfigField("String", "PORTAL_BASE_URL", "\"$portalBase\"")
+            buildConfigField("String", "TELEGRAM_BOT_USERNAME", "\"$tgBot\"")
+        }
+        create("foss") {
+            dimension = "distribution"
+            applicationIdSuffix = ".foss"
+            versionNameSuffix = "-foss"
+            // F-Droid compliant: opt-in diagnostics default OFF, no private endpoints committed
+            val apiBase = propOrEnv("V2FIN_FOSS_API_BASE_URL", "https://api.example.invalid")
+            val portalBase = propOrEnv("V2FIN_FOSS_PORTAL_BASE_URL", "https://example.invalid/portal")
+            val tgBot = propOrEnv("V2FIN_FOSS_TELEGRAM_BOT", "")
+            buildConfigField("String", "FLAVOR_NAME", "\"foss\"")
+            buildConfigField("boolean", "ENABLE_DEFAULT_DIAGNOSTICS", "false")
+            buildConfigField("String", "DEFAULT_API_BASE_URL", "\"$apiBase\"")
+            buildConfigField("String", "PORTAL_BASE_URL", "\"$portalBase\"")
+            buildConfigField("String", "TELEGRAM_BOT_USERNAME", "\"$tgBot\"")
         }
     }
 
@@ -44,6 +86,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     testOptions {
@@ -81,6 +124,7 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.code.gson:gson:2.11.0")
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
+    implementation("com.google.zxing:core:3.5.3")
 
     // Room persistence
     val roomVersion = "2.6.1"

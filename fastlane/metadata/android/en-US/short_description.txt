@@ -1,0 +1,1 @@
+Smart carrier-aware Android VPN client with auto-sync & regional bypass.

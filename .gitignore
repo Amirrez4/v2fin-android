@@ -1,13 +1,23 @@
-*.iml
-.gradle
-/local.properties
-/.idea
-.DS_Store
-/build
-/app/build
-/captures
-app/src/main/jniLibs/
-app/src/main/assets/rules/*.srs
+# Gradle & IDE
+.gradle/
+.idea/
 .kotlin/
-smartv2ray_telemetry_export.csv
+local.properties
+build/
+app/build/
+*.iml
+captures/
+
+# Binaries & Releases
+*.apk
+*.aab
+*.jks
+*.keystore
+app/src/main/jniLibs/**/*.so
+app/src/main/assets/rules/*.srs
+
+# Sensitive / Local Exports
+.env
+.env.*
 *.csv
+smartv2ray_telemetry_export.csv

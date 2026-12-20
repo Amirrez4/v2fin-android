@@ -1,2 +1,2 @@
 -keep class hev.htproxy.TProxyService { *; }
--keep class com.smartv2ray.app.model.** { *; }
+-keep class com.v2fin.app.model.** { *; }
