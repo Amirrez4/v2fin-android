@@ -84,6 +84,7 @@ fun MainScreen(
     var currentTab by remember { mutableIntStateOf(0) }
     var usage by remember { mutableStateOf<UsageResponseDto?>(null) }
     var wallet by remember { mutableStateOf<WalletSummaryDto?>(null) }
+    var walletError by remember { mutableStateOf<String?>(null) }
     var plans by remember { mutableStateOf<List<PlanDto>>(emptyList()) }
     var cryptoAssets by remember { mutableStateOf<List<CryptoAssetDto>>(emptyList()) }
     var activeInvoice by remember { mutableStateOf<CryptoInvoiceDto?>(null) }
@@ -95,7 +96,7 @@ fun MainScreen(
     }
     var diagnosticsEnabled by remember { mutableStateOf(CrashAndDiagnosticUploader.isEnabled(context)) }
 
-    fun loadUsageDays(days: Int) {
+    fun loadUsageDays(days: Int, showToast: Boolean = false) {
         if (token.isBlank()) return
         scope.launch {
             runCatching {
@@ -103,17 +104,32 @@ fun MainScreen(
                 val end = Calendar.getInstance()
                 val start = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -(days - 1)) }
                 walletApi.getUsage(baseUrl, token, fmt.format(start.time), fmt.format(end.time))
-            }.onSuccess { usage = it }
+            }.onSuccess {
+                usage = it
+                if (showToast) {
+                    Toast.makeText(context, context.getString(R.string.usage_updated), Toast.LENGTH_SHORT).show()
+                }
+            }.onFailure { err ->
+                Toast.makeText(context, err.message ?: "Usage refresh failed", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
     fun loadWalletAll() {
         if (token.isBlank()) return
+        walletError = null
         scope.launch {
-            runCatching { walletApi.getWallet(baseUrl, token) }.onSuccess { wallet = it }
-            runCatching { walletApi.getPlans(baseUrl) }.onSuccess { plans = it }
-            runCatching { walletApi.getCryptoAssets(baseUrl) }.onSuccess { cryptoAssets = it }
-            runCatching { walletApi.getReferral(baseUrl, token) }.onSuccess { referral = it }
+            runCatching { walletApi.getWallet(baseUrl, token) }
+                .onSuccess { wallet = it }
+                .onFailure { walletError = it.message ?: "Failed to load wallet" }
+            runCatching { walletApi.getPlans(baseUrl) }
+                .onSuccess { plans = it }
+                .onFailure { if (walletError == null) walletError = it.message }
+            runCatching { walletApi.getCryptoAssets(baseUrl) }
+                .onSuccess { cryptoAssets = it }
+            runCatching { walletApi.getReferral(baseUrl, token) }
+                .onSuccess { referral = it }
+                .onFailure { if (walletError == null) walletError = it.message }
         }
     }
 
@@ -194,6 +210,13 @@ fun MainScreen(
                     onToggleConnection = {
                         if (connState == ConnectionUiState.CONNECTED || connState == ConnectionUiState.CONNECTING) {
                             onDisconnectClick()
+                        } else if (repository.loadConfigs().isEmpty()) {
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.connect_no_configs),
+                                Toast.LENGTH_LONG,
+                            ).show()
+                            onSyncNowClick()
                         } else {
                             onConnectClick()
                         }
@@ -203,8 +226,8 @@ fun MainScreen(
 
                 1 -> UsageTab(
                     usage = usage,
-                    onSelectRangeDays = { loadUsageDays(it) },
-                    onRefresh = { loadUsageDays(30) },
+                    onSelectRangeDays = { loadUsageDays(it, showToast = false) },
+                    onRefresh = { loadUsageDays(30, showToast = true) },
                 )
 
                 2 -> WalletTab(
@@ -213,6 +236,7 @@ fun MainScreen(
                     cryptoAssets = cryptoAssets,
                     activeInvoice = activeInvoice,
                     referral = referral,
+                    errorMessage = walletError,
                     onOpenWebPortal = {
                         scope.launch {
                             val fallbackUrl = "${baseUrl.trimEnd('/')}/portal/wallet"
@@ -230,29 +254,24 @@ fun MainScreen(
                                 .onFailure { Toast.makeText(context, it.message ?: "Error", Toast.LENGTH_SHORT).show() }
                         }
                     },
-                    onSubmitReceipt = { amountIrr, trackingCode ->
-                        scope.launch {
-                            runCatching {
-                                walletApi.submitReceipt(baseUrl, token, amountIrr, trackingCode)
-                            }.onSuccess {
-                                Toast.makeText(context, "Receipt #${it.id} submitted", Toast.LENGTH_SHORT).show()
-                            }.onFailure {
-                                Toast.makeText(context, it.message ?: "Error", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    },
                     onBuyPlan = { planCode ->
                         scope.launch {
-                            val ok = runCatching { walletApi.purchasePlan(baseUrl, token, planCode) }.getOrDefault(false)
-                            Toast.makeText(
-                                context,
-                                if (ok) "Plan activated!" else "Insufficient balance or error",
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                            if (ok) {
-                                loadWalletAll()
-                                onSyncNowClick()
-                            }
+                            runCatching { walletApi.purchasePlan(baseUrl, token, planCode) }
+                                .onSuccess { ok ->
+                                    val msg = if (ok) {
+                                        "Plan activated!"
+                                    } else {
+                                        context.getString(R.string.wallet_insufficient)
+                                    }
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                    if (ok) {
+                                        loadWalletAll()
+                                        onSyncNowClick()
+                                    }
+                                }
+                                .onFailure { err ->
+                                    Toast.makeText(context, err.message ?: "Error", Toast.LENGTH_LONG).show()
+                                }
                         }
                     },
                 )

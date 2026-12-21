@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.v2fin.app.BuildConfig
 import com.v2fin.app.R
 import com.v2fin.app.data.remote.CryptoAssetDto
 import com.v2fin.app.data.remote.CryptoInvoiceDto
@@ -56,16 +57,15 @@ fun WalletTab(
     cryptoAssets: List<CryptoAssetDto>,
     activeInvoice: CryptoInvoiceDto?,
     referral: ReferralSummaryDto?,
+    errorMessage: String? = null,
     onOpenWebPortal: () -> Unit,
     onCreateCryptoInvoice: (asset: String, baseUsdCents: Long) -> Unit,
-    onSubmitReceipt: (amountIrr: Long, trackingCode: String) -> Unit,
     onBuyPlan: (planCode: String) -> Unit,
 ) {
     val context = LocalContext.current
     var selectedAsset by remember(cryptoAssets) { mutableStateOf(cryptoAssets.firstOrNull()?.code ?: "USDT_TON") }
     var usdInput by remember { mutableStateOf("5") }
-    var irrInput by remember { mutableStateOf("") }
-    var trackingInput by remember { mutableStateOf("") }
+    val botUsername = BuildConfig.TELEGRAM_BOT_USERNAME.ifBlank { "v2Fin_bot" }.trimStart('@')
 
     Column(
         modifier = Modifier
@@ -80,13 +80,32 @@ fun WalletTab(
             fontWeight = FontWeight.Bold,
         )
 
+        if (!errorMessage.isNullOrBlank()) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+            ) {
+                Text(
+                    text = errorMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(12.dp),
+                )
+            }
+        }
+
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         ) {
             Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.wallet_balance), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    stringResource(R.string.wallet_balance),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 val balUsd = (wallet?.balanceUsdCents ?: 0L) / 100.0
                 Text(
                     text = String.format(Locale.US, "$%.2f", balUsd),
@@ -105,6 +124,32 @@ fun WalletTab(
             }
         }
 
+        // Card-to-card Rial top-up redirects to Telegram Bot (no bank card or receipt form inside APK)
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    stringResource(R.string.wallet_tg_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    stringResource(R.string.wallet_tg_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Button(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { openExternalUrl(context, "https://t.me/$botUsername") },
+                ) {
+                    Text(stringResource(R.string.wallet_tg_button))
+                }
+            }
+        }
+
         if (referral != null && referral.referralUrl.isNotBlank()) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -112,9 +157,20 @@ fun WalletTab(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.wallet_referral_title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text(stringResource(R.string.wallet_referral_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("Invited: ${referral.invitedCount} · Earned: $${String.format(Locale.US, "%.2f", referral.earnedUsdCents / 100.0)}", style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        stringResource(R.string.wallet_referral_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        stringResource(R.string.wallet_referral_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        "Invited: ${referral.invitedCount} · Earned: $${String.format(Locale.US, "%.2f", referral.earnedUsdCents / 100.0)}",
+                        style = MaterialTheme.typography.labelMedium,
+                    )
                     OutlinedButton(
                         modifier = Modifier.fillMaxWidth(),
                         onClick = {
@@ -138,7 +194,11 @@ fun WalletTab(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(stringResource(R.string.wallet_crypto_title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        stringResource(R.string.wallet_crypto_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         cryptoAssets.take(4).forEach { asset ->
                             FilterChip(
@@ -179,7 +239,11 @@ fun WalletTab(
                         Text("${activeInvoice.expectedAmount} ${activeInvoice.asset} (${activeInvoice.status})", fontWeight = FontWeight.Bold)
                         Text(activeInvoice.address, style = MaterialTheme.typography.bodySmall)
                         if (activeInvoice.memo.isNotBlank()) {
-                            Text("${stringResource(R.string.wallet_memo_required)}: ${activeInvoice.memo}", color = V2FinColors.Amber, fontWeight = FontWeight.Bold)
+                            Text(
+                                "${stringResource(R.string.wallet_memo_required)}: ${activeInvoice.memo}",
+                                color = V2FinColors.Amber,
+                                fontWeight = FontWeight.Bold,
+                            )
                         }
                         OutlinedButton(onClick = { copyText(context, activeInvoice.address) }) {
                             Text(stringResource(R.string.wallet_copy))
@@ -189,42 +253,12 @@ fun WalletTab(
             }
         }
 
-        // Receipt submission (NO bank card number stored or shown inside APK)
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.wallet_receipt_title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                OutlinedTextField(
-                    value = irrInput,
-                    onValueChange = { irrInput = it },
-                    label = { Text(stringResource(R.string.wallet_amount_irr)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = trackingInput,
-                    onValueChange = { trackingInput = it },
-                    label = { Text(stringResource(R.string.wallet_tracking_code)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedButton(
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = {
-                        val amt = irrInput.toLongOrNull() ?: 0L
-                        if (amt > 0L) onSubmitReceipt(amt, trackingInput.trim())
-                    },
-                ) {
-                    Text(stringResource(R.string.wallet_submit_receipt))
-                }
-            }
-        }
-
         if (plans.isNotEmpty()) {
-            Text(stringResource(R.string.wallet_plans_title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(
+                stringResource(R.string.wallet_plans_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
             plans.forEach { p ->
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -258,6 +292,10 @@ fun WalletTab(
 }
 
 fun openPortalInCustomTab(context: Context, url: String) {
+    openExternalUrl(context, url)
+}
+
+fun openExternalUrl(context: Context, url: String) {
     runCatching {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)

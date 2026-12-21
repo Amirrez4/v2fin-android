@@ -45,6 +45,13 @@
     <string name="wallet_referral_desc">Earn 10% credit on every friend wallet top-up</string>
     <string name="wallet_referral_share">Share Invite Link</string>
     <string name="wallet_plans_title">Plans (Finland)</string>
+    <string name="wallet_tg_title">Rial Card-to-Card Payment</string>
+    <string name="wallet_tg_desc">For Rial card-to-card top-ups and receipt verification, use our official Telegram bot.</string>
+    <string name="wallet_tg_button">Open Telegram Bot (@v2Fin_bot)</string>
+    <string name="wallet_insufficient">Insufficient wallet balance. Top up via website, crypto, or Telegram bot first.</string>
+    <string name="connect_no_configs">No configs synced yet. Tap Sync Configs or sign in again.</string>
+    <string name="usage_loading">Updating usage…</string>
+    <string name="usage_updated">Usage updated</string>
 
     <string name="settings_title">Settings</string>
     <string name="settings_language">Language</string>

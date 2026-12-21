@@ -45,6 +45,13 @@
     <string name="wallet_referral_desc">۱۰٪ پاداش برای هر بار شارژ کیف پول دوستان</string>
     <string name="wallet_referral_share">اشتراک‌گذاری لینک دعوت</string>
     <string name="wallet_plans_title">پلن‌ها (سرور فنلاند)</string>
+    <string name="wallet_tg_title">پرداخت ریالی (کارت‌به‌کارت)</string>
+    <string name="wallet_tg_desc">برای واریز ریالی، کارت‌به‌کارت و تایید رسید به ربات رسمی تلگرام ما مراجعه کنید.</string>
+    <string name="wallet_tg_button">ورود به ربات تلگرام (@v2Fin_bot)</string>
+    <string name="wallet_insufficient">موجودی کیف پول کافی نیست. ابتدا از سایت، رمزارز یا ربات تلگرام شارژ کنید.</string>
+    <string name="connect_no_configs">هنوز کانفیگی همگام‌سازی نشده است. دکمه همگام‌سازی را بزنید یا دوباره وارد شوید.</string>
+    <string name="usage_loading">در حال بروزرسانی مصرف…</string>
+    <string name="usage_updated">مصرف بروزرسانی شد</string>
 
     <string name="settings_title">تنظیمات</string>
     <string name="settings_language">زبان برنامه</string>

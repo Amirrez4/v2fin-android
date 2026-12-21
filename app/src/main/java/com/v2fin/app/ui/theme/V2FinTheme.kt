@@ -1,12 +1,18 @@
 package com.v2fin.app.ui.theme
 
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.res.Configuration
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import java.util.Locale
@@ -64,6 +70,14 @@ private val LightScheme = lightColorScheme(
     error = Color(0xFFE11D48),
 )
 
+fun resolveLocale(language: AppLanguage): Locale {
+    return when (language) {
+        AppLanguage.FA -> Locale("fa", "IR")
+        AppLanguage.EN -> Locale("en", "US")
+        AppLanguage.SYSTEM -> Locale.getDefault()
+    }
+}
+
 fun resolveIsRtl(language: AppLanguage): Boolean {
     return when (language) {
         AppLanguage.FA -> true
@@ -73,6 +87,18 @@ fun resolveIsRtl(language: AppLanguage): Boolean {
             code == "fa" || code == "ar" || code == "he" || code == "ur"
         }
     }
+}
+
+/**
+ * Wraps the base context so Android `stringResource(...)` resolves the chosen locale
+ * dynamically while keeping Activity-backed calls working if needed via `baseContext`.
+ */
+private class LocalizedContextWrapper(
+    base: Context,
+    private val localized: Context,
+) : ContextWrapper(base) {
+    override fun getResources() = localized.resources
+    override fun getAssets() = localized.assets
 }
 
 @Composable
@@ -86,8 +112,25 @@ fun V2FinTheme(
         ThemeMode.LIGHT -> false
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
     }
+    val baseContext = LocalContext.current
+    val baseConfig = LocalConfiguration.current
+    val targetLocale = remember(language, baseConfig) { resolveLocale(language) }
     val dir = if (resolveIsRtl(language)) LayoutDirection.Rtl else LayoutDirection.Ltr
-    CompositionLocalProvider(LocalLayoutDirection provides dir) {
+
+    val (localizedConfig, localizedContext) = remember(baseContext, baseConfig, targetLocale) {
+        val cfg = Configuration(baseConfig).apply {
+            setLocale(targetLocale)
+            setLayoutDirection(targetLocale)
+        }
+        val wrapped = LocalizedContextWrapper(baseContext, baseContext.createConfigurationContext(cfg))
+        cfg to wrapped
+    }
+
+    CompositionLocalProvider(
+        LocalContext provides localizedContext,
+        LocalConfiguration provides localizedConfig,
+        LocalLayoutDirection provides dir,
+    ) {
         MaterialTheme(
             colorScheme = if (useDark) DarkScheme else LightScheme,
             content = content,
