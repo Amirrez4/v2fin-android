@@ -32,7 +32,7 @@
     <string name="wallet_balance">Balance</string>
     <string name="wallet_topup_web">Top Up on Website</string>
     <string name="wallet_topup_web_desc">Pay securely in browser without VPN</string>
-    <string name="wallet_crypto_title">Pay with Crypto (10% off)</string>
+    <string name="wallet_crypto_title" formatted="false">Pay with Crypto (10% off)</string>
     <string name="wallet_create_invoice">Create Invoice</string>
     <string name="wallet_memo_required">Memo (REQUIRED)</string>
     <string name="wallet_copy">Copy</string>
@@ -42,7 +42,7 @@
     <string name="wallet_tracking_code">Tracking Code</string>
     <string name="wallet_submit_receipt">Submit Receipt</string>
     <string name="wallet_referral_title">Invite Friends</string>
-    <string name="wallet_referral_desc">Earn 10% credit on every friend wallet top-up</string>
+    <string name="wallet_referral_desc" formatted="false">Earn 10% credit on every friend wallet top-up</string>
     <string name="wallet_referral_share">Share Invite Link</string>
     <string name="wallet_plans_title">Plans (Finland)</string>
     <string name="wallet_tg_title">Rial Card-to-Card Payment</string>
