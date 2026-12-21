@@ -442,6 +442,11 @@ class SmartVpnService : VpnService() {
                 tproxyConfig.setReadable(false, false)
                 tproxyConfig.setReadable(true, true)
 
+                if (!TProxyService.isLoaded) {
+                    throw IllegalStateException(
+                        "Native tunnel engine missing (${TProxyService.loadError ?: "libhev-socks5-tunnel.so"}). Please install the full APK release."
+                    )
+                }
                 val started = TProxyService.TProxyStartService(
                     tproxyConfig.absolutePath,
                     tunInterface!!.fd
@@ -547,6 +552,7 @@ class SmartVpnService : VpnService() {
                 delay(1_000L)
                 if (!_status.value.isConnected) break
                 try {
+                    if (!TProxyService.isLoaded) break
                     val stats = TProxyService.TProxyGetStats()
                     if (stats.size >= 4) {
                         val txBytes = stats[1].coerceAtLeast(0L)
@@ -773,10 +779,10 @@ class SmartVpnService : VpnService() {
         orchestrator.cancelAll()
 
         try {
-            if (TProxyService.TProxyIsRunning()) {
+            if (TProxyService.isLoaded && TProxyService.TProxyIsRunning()) {
                 TProxyService.TProxyStopService()
             }
-        } catch (_: Exception) {}
+        } catch (_: Throwable) {}
 
         try {
             tunInterface?.close()

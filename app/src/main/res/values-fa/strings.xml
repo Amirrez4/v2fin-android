@@ -30,6 +30,12 @@
 
     <string name="wallet_title">کیف پول و شارژ</string>
     <string name="wallet_balance">موجودی</string>
+    <string name="wallet_tab_rial">ریالی (تومان)</string>
+    <string name="wallet_tab_usd">دلاری (رمزارز)</string>
+    <string name="wallet_balance_toman">موجودی تومان (همگام با @v2Fin_bot)</string>
+    <string name="wallet_balance_usd">موجودی دلاری (رمزارز)</string>
+    <string name="wallet_rial_plans_title">بسته‌های ریالی (تومان)</string>
+    <string name="wallet_buy_in_bot">خرید در ربات</string>
     <string name="wallet_topup_web">شارژ از طریق سایت</string>
     <string name="wallet_topup_web_desc">پرداخت امن در مرورگر بدون نیاز به VPN</string>
     <string name="wallet_crypto_title">پرداخت رمزارزی (۱۰٪ تخفیف)</string>

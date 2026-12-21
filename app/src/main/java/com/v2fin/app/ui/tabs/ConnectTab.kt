@@ -48,6 +48,7 @@ fun ConnectTab(
     activeRouteName: String,
     latencyMs: Int,
     accountUsername: String,
+    isSyncing: Boolean = false,
     onToggleConnection: () -> Unit,
     onSyncClick: () -> Unit,
 ) {
@@ -200,7 +201,15 @@ fun ConnectTab(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Icon(Icons.Default.Sync, contentDescription = null, tint = V2FinColors.Cyan)
+                    if (isSyncing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = V2FinColors.Cyan,
+                        )
+                    } else {
+                        Icon(Icons.Default.Sync, contentDescription = null, tint = V2FinColors.Cyan)
+                    }
                     Text(
                         text = stringResource(R.string.auto_sync_active),
                         style = MaterialTheme.typography.bodyMedium,

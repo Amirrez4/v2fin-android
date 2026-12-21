@@ -11,12 +11,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -48,6 +50,8 @@ private fun formatGb(bytes: Long): String {
 @Composable
 fun UsageTab(
     usage: UsageResponseDto?,
+    isLoading: Boolean = false,
+    errorMessage: String? = null,
     onSelectRangeDays: (Int) -> Unit,
     onRefresh: () -> Unit,
 ) {
@@ -69,6 +73,21 @@ fun UsageTab(
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
         )
+
+        if (!errorMessage.isNullOrBlank()) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+            ) {
+                Text(
+                    text = errorMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(12.dp),
+                )
+            }
+        }
 
         Card(
             modifier = Modifier.fillMaxWidth(),
@@ -190,8 +209,22 @@ fun UsageTab(
         }
 
         Spacer(modifier = Modifier.height(4.dp))
-        Button(onClick = onRefresh, modifier = Modifier.fillMaxWidth()) {
-            Text(stringResource(R.string.usage_refresh))
+        Button(
+            onClick = onRefresh,
+            enabled = !isLoading,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            if (isLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.onPrimary,
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(stringResource(R.string.usage_loading))
+            } else {
+                Text(stringResource(R.string.usage_refresh))
+            }
         }
     }
 }

@@ -30,6 +30,12 @@
 
     <string name="wallet_title">Wallet &amp; Billing</string>
     <string name="wallet_balance">Balance</string>
+    <string name="wallet_tab_rial">IRR (Toman)</string>
+    <string name="wallet_tab_usd">USD (Crypto)</string>
+    <string name="wallet_balance_toman">Toman Balance (@v2Fin_bot)</string>
+    <string name="wallet_balance_usd">USD Balance (Crypto)</string>
+    <string name="wallet_rial_plans_title">Rial Plans (Toman)</string>
+    <string name="wallet_buy_in_bot">Buy in Bot</string>
     <string name="wallet_topup_web">Top Up on Website</string>
     <string name="wallet_topup_web_desc">Pay securely in browser without VPN</string>
     <string name="wallet_crypto_title" formatted="false">Pay with Crypto (10% off)</string>

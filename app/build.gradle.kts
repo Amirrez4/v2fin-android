@@ -24,8 +24,8 @@ android {
         applicationId = "com.v2fin.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 5
-        versionName = "2.1.1"
+        versionCode = 6
+        versionName = "2.1.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -33,7 +33,7 @@ android {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
 
-        buildConfigField("String", "APP_VERSION", "\"2.1.1\"")
+        buildConfigField("String", "APP_VERSION", "\"2.1.2\"")
     }
 
     flavorDimensions += "distribution"

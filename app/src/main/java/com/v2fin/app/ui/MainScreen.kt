@@ -36,6 +36,7 @@ import com.v2fin.app.data.remote.CryptoAssetDto
 import com.v2fin.app.data.remote.CryptoInvoiceDto
 import com.v2fin.app.data.remote.PlanDto
 import com.v2fin.app.data.remote.ReferralSummaryDto
+import com.v2fin.app.data.remote.RialPlanDto
 import com.v2fin.app.data.remote.UsageResponseDto
 import com.v2fin.app.data.remote.WalletApiClient
 import com.v2fin.app.data.remote.WalletSummaryDto
@@ -83,9 +84,13 @@ fun MainScreen(
 
     var currentTab by remember { mutableIntStateOf(0) }
     var usage by remember { mutableStateOf<UsageResponseDto?>(null) }
+    var isUsageLoading by remember { mutableStateOf(false) }
+    var usageError by remember { mutableStateOf<String?>(null) }
+    val isSyncing by authRepository.isSyncing.collectAsState()
     var wallet by remember { mutableStateOf<WalletSummaryDto?>(null) }
     var walletError by remember { mutableStateOf<String?>(null) }
     var plans by remember { mutableStateOf<List<PlanDto>>(emptyList()) }
+    var rialPlans by remember { mutableStateOf<List<RialPlanDto>>(emptyList()) }
     var cryptoAssets by remember { mutableStateOf<List<CryptoAssetDto>>(emptyList()) }
     var activeInvoice by remember { mutableStateOf<CryptoInvoiceDto?>(null) }
     var referral by remember { mutableStateOf<ReferralSummaryDto?>(null) }
@@ -98,6 +103,8 @@ fun MainScreen(
 
     fun loadUsageDays(days: Int, showToast: Boolean = false) {
         if (token.isBlank()) return
+        isUsageLoading = true
+        usageError = null
         scope.launch {
             runCatching {
                 val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
@@ -106,11 +113,15 @@ fun MainScreen(
                 walletApi.getUsage(baseUrl, token, fmt.format(start.time), fmt.format(end.time))
             }.onSuccess {
                 usage = it
+                isUsageLoading = false
                 if (showToast) {
                     Toast.makeText(context, context.getString(R.string.usage_updated), Toast.LENGTH_SHORT).show()
                 }
             }.onFailure { err ->
-                Toast.makeText(context, err.message ?: "Usage refresh failed", Toast.LENGTH_SHORT).show()
+                isUsageLoading = false
+                val msg = err.message ?: "Usage refresh failed (check connection)"
+                usageError = msg
+                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -122,6 +133,8 @@ fun MainScreen(
             runCatching { walletApi.getWallet(baseUrl, token) }
                 .onSuccess { wallet = it }
                 .onFailure { walletError = it.message ?: "Failed to load wallet" }
+            runCatching { walletApi.getRialPlans(baseUrl) }
+                .onSuccess { rialPlans = it }
             runCatching { walletApi.getPlans(baseUrl) }
                 .onSuccess { plans = it }
                 .onFailure { if (walletError == null) walletError = it.message }
@@ -207,6 +220,7 @@ fun MainScreen(
                     activeRouteName = vpnStatus.activeTag,
                     latencyMs = (vpnStatus.activeMetrics?.ttfbMs ?: 0L).toInt().coerceAtLeast(0),
                     accountUsername = username,
+                    isSyncing = isSyncing,
                     onToggleConnection = {
                         if (connState == ConnectionUiState.CONNECTED || connState == ConnectionUiState.CONNECTING) {
                             onDisconnectClick()
@@ -226,6 +240,8 @@ fun MainScreen(
 
                 1 -> UsageTab(
                     usage = usage,
+                    isLoading = isUsageLoading,
+                    errorMessage = usageError,
                     onSelectRangeDays = { loadUsageDays(it, showToast = false) },
                     onRefresh = { loadUsageDays(30, showToast = true) },
                 )
@@ -233,6 +249,7 @@ fun MainScreen(
                 2 -> WalletTab(
                     wallet = wallet,
                     plans = plans,
+                    rialPlans = rialPlans,
                     cryptoAssets = cryptoAssets,
                     activeInvoice = activeInvoice,
                     referral = referral,

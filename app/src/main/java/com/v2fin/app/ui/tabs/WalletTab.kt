@@ -26,9 +26,12 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -45,15 +48,18 @@ import com.v2fin.app.data.remote.CryptoAssetDto
 import com.v2fin.app.data.remote.CryptoInvoiceDto
 import com.v2fin.app.data.remote.PlanDto
 import com.v2fin.app.data.remote.ReferralSummaryDto
+import com.v2fin.app.data.remote.RialPlanDto
 import com.v2fin.app.data.remote.WalletSummaryDto
 import com.v2fin.app.ui.components.generateQrBitmap
 import com.v2fin.app.ui.theme.V2FinColors
+import java.text.NumberFormat
 import java.util.Locale
 
 @Composable
 fun WalletTab(
     wallet: WalletSummaryDto?,
     plans: List<PlanDto>,
+    rialPlans: List<RialPlanDto>,
     cryptoAssets: List<CryptoAssetDto>,
     activeInvoice: CryptoInvoiceDto?,
     referral: ReferralSummaryDto?,
@@ -63,9 +69,11 @@ fun WalletTab(
     onBuyPlan: (planCode: String) -> Unit,
 ) {
     val context = LocalContext.current
+    var currencyTab by remember { mutableIntStateOf(0) } // 0 = Toman/IRR, 1 = USD/Crypto
     var selectedAsset by remember(cryptoAssets) { mutableStateOf(cryptoAssets.firstOrNull()?.code ?: "USDT_TON") }
     var usdInput by remember { mutableStateOf("5") }
     val botUsername = BuildConfig.TELEGRAM_BOT_USERNAME.ifBlank { "v2Fin_bot" }.trimStart('@')
+    val nf = remember { NumberFormat.getIntegerInstance(Locale.US) }
 
     Column(
         modifier = Modifier
@@ -95,57 +103,216 @@ fun WalletTab(
             }
         }
 
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        ) {
-            Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    stringResource(R.string.wallet_balance),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                val balUsd = (wallet?.balanceUsdCents ?: 0L) / 100.0
-                Text(
-                    text = String.format(Locale.US, "$%.2f", balUsd),
-                    style = MaterialTheme.typography.headlineLarge,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = V2FinColors.Cyan,
-                )
-                Button(onClick = onOpenWebPortal, modifier = Modifier.fillMaxWidth()) {
-                    Text(stringResource(R.string.wallet_topup_web))
-                }
-                Text(
-                    text = stringResource(R.string.wallet_topup_web_desc),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+        TabRow(selectedTabIndex = currencyTab) {
+            Tab(
+                selected = currencyTab == 0,
+                onClick = { currencyTab = 0 },
+                text = { Text(stringResource(R.string.wallet_tab_rial)) },
+            )
+            Tab(
+                selected = currencyTab == 1,
+                onClick = { currencyTab = 1 },
+                text = { Text(stringResource(R.string.wallet_tab_usd)) },
+            )
         }
 
-        // Card-to-card Rial top-up redirects to Telegram Bot (no bank card or receipt form inside APK)
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (currencyTab == 0) {
+            // === RIAL / TOMAN WALLET (Synced from @v2Fin_bot) ===
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            ) {
+                Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        stringResource(R.string.wallet_balance_toman),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    val toman = wallet?.balanceToman ?: ((wallet?.balanceIrr ?: 0L) / 10L)
+                    Text(
+                        text = "${nf.format(toman)} تومان",
+                        style = MaterialTheme.typography.headlineLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = V2FinColors.Emerald,
+                    )
+                    Button(
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { openExternalUrl(context, "https://t.me/$botUsername") },
+                    ) {
+                        Text(stringResource(R.string.wallet_tg_button))
+                    }
+                    Text(
+                        text = stringResource(R.string.wallet_tg_desc),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            if (rialPlans.isNotEmpty()) {
                 Text(
-                    stringResource(R.string.wallet_tg_title),
+                    stringResource(R.string.wallet_rial_plans_title),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                 )
-                Text(
-                    stringResource(R.string.wallet_tg_desc),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Button(
+                rialPlans.forEach { rp ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column {
+                                Text(rp.nameFa.ifBlank { rp.nameEn }, fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = "${nf.format(rp.priceToman)} تومان",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            OutlinedButton(onClick = { openExternalUrl(context, "https://t.me/$botUsername") }) {
+                                Text(stringResource(R.string.wallet_buy_in_bot))
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            // === USD / CRYPTO WALLET ===
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            ) {
+                Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        stringResource(R.string.wallet_balance_usd),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    val balUsd = (wallet?.balanceUsdCents ?: 0L) / 100.0
+                    Text(
+                        text = String.format(Locale.US, "$%.2f", balUsd),
+                        style = MaterialTheme.typography.headlineLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = V2FinColors.Cyan,
+                    )
+                    Button(onClick = onOpenWebPortal, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.wallet_topup_web))
+                    }
+                    Text(
+                        text = stringResource(R.string.wallet_topup_web_desc),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            if (cryptoAssets.isNotEmpty()) {
+                Card(
                     modifier = Modifier.fillMaxWidth(),
-                    onClick = { openExternalUrl(context, "https://t.me/$botUsername") },
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 ) {
-                    Text(stringResource(R.string.wallet_tg_button))
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            stringResource(R.string.wallet_crypto_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            cryptoAssets.take(4).forEach { asset ->
+                                FilterChip(
+                                    selected = selectedAsset == asset.code,
+                                    onClick = { selectedAsset = asset.code },
+                                    label = { Text(asset.symbol) },
+                                )
+                            }
+                        }
+                        OutlinedTextField(
+                            value = usdInput,
+                            onValueChange = { usdInput = it },
+                            label = { Text("USD") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Button(
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                val cents = ((usdInput.toDoubleOrNull() ?: 5.0) * 100).toLong().coerceAtLeast(100L)
+                                onCreateCryptoInvoice(selectedAsset, cents)
+                            },
+                        ) {
+                            Text(stringResource(R.string.wallet_create_invoice))
+                        }
+
+                        if (activeInvoice != null) {
+                            val bmp = remember(activeInvoice.address) { generateQrBitmap(activeInvoice.address, 300) }
+                            if (bmp != null) {
+                                Image(
+                                    bitmap = bmp.asImageBitmap(),
+                                    contentDescription = "QR",
+                                    modifier = Modifier
+                                        .size(150.dp)
+                                        .align(Alignment.CenterHorizontally),
+                                )
+                            }
+                            Text("${activeInvoice.expectedAmount} ${activeInvoice.asset} (${activeInvoice.status})", fontWeight = FontWeight.Bold)
+                            Text(activeInvoice.address, style = MaterialTheme.typography.bodySmall)
+                            if (activeInvoice.memo.isNotBlank()) {
+                                Text(
+                                    "${stringResource(R.string.wallet_memo_required)}: ${activeInvoice.memo}",
+                                    color = V2FinColors.Amber,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                            OutlinedButton(onClick = { copyText(context, activeInvoice.address) }) {
+                                Text(stringResource(R.string.wallet_copy))
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (plans.isNotEmpty()) {
+                Text(
+                    stringResource(R.string.wallet_plans_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                plans.forEach { p ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column {
+                                Text(p.nameEn, fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = String.format(Locale.US, "$%.2f / mo", p.price1mCents / 100.0),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Button(onClick = { onBuyPlan(p.code) }) {
+                                Text("Buy")
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -187,106 +354,6 @@ fun WalletTab(
             }
         }
 
-        if (cryptoAssets.isNotEmpty()) {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        stringResource(R.string.wallet_crypto_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        cryptoAssets.take(4).forEach { asset ->
-                            FilterChip(
-                                selected = selectedAsset == asset.code,
-                                onClick = { selectedAsset = asset.code },
-                                label = { Text(asset.symbol) },
-                            )
-                        }
-                    }
-                    OutlinedTextField(
-                        value = usdInput,
-                        onValueChange = { usdInput = it },
-                        label = { Text("USD") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Button(
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = {
-                            val cents = ((usdInput.toDoubleOrNull() ?: 5.0) * 100).toLong().coerceAtLeast(100L)
-                            onCreateCryptoInvoice(selectedAsset, cents)
-                        },
-                    ) {
-                        Text(stringResource(R.string.wallet_create_invoice))
-                    }
-
-                    if (activeInvoice != null) {
-                        val bmp = remember(activeInvoice.address) { generateQrBitmap(activeInvoice.address, 300) }
-                        if (bmp != null) {
-                            Image(
-                                bitmap = bmp.asImageBitmap(),
-                                contentDescription = "QR",
-                                modifier = Modifier
-                                    .size(150.dp)
-                                    .align(Alignment.CenterHorizontally),
-                            )
-                        }
-                        Text("${activeInvoice.expectedAmount} ${activeInvoice.asset} (${activeInvoice.status})", fontWeight = FontWeight.Bold)
-                        Text(activeInvoice.address, style = MaterialTheme.typography.bodySmall)
-                        if (activeInvoice.memo.isNotBlank()) {
-                            Text(
-                                "${stringResource(R.string.wallet_memo_required)}: ${activeInvoice.memo}",
-                                color = V2FinColors.Amber,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                        OutlinedButton(onClick = { copyText(context, activeInvoice.address) }) {
-                            Text(stringResource(R.string.wallet_copy))
-                        }
-                    }
-                }
-            }
-        }
-
-        if (plans.isNotEmpty()) {
-            Text(
-                stringResource(R.string.wallet_plans_title),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-            )
-            plans.forEach { p ->
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column {
-                            Text(p.nameEn, fontWeight = FontWeight.Bold)
-                            Text(
-                                text = String.format(Locale.US, "$%.2f / mo", p.price1mCents / 100.0),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Button(onClick = { onBuyPlan(p.code) }) {
-                            Text("Buy")
-                        }
-                    }
-                }
-            }
-        }
         Spacer(modifier = Modifier.height(12.dp))
     }
 }

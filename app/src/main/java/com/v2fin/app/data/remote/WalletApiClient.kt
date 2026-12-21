@@ -15,10 +15,21 @@ import java.io.IOException
 data class WalletSummaryDto(
     @SerializedName("balance_usd_cents") val balanceUsdCents: Long = 0L,
     @SerializedName("balance_irr") val balanceIrr: Long = 0L,
+    @SerializedName("balance_toman") val balanceToman: Long = 0L,
     @SerializedName("usd_to_irr_rate") val usdToIrrRate: Long = 800_000L,
     @SerializedName("referral_bonus_percent") val referralBonusPercent: Int = 10,
     @SerializedName("crypto_discount_percent") val cryptoDiscountPercent: Int = 10,
     @SerializedName("portal_base_url") val portalBaseUrl: String = "",
+)
+
+data class RialPlanDto(
+    @SerializedName("code") val code: String = "",
+    @SerializedName("name_fa") val nameFa: String = "",
+    @SerializedName("name_en") val nameEn: String = "",
+    @SerializedName("quota_gb") val quotaGb: Int = 0,
+    @SerializedName("days") val days: Int = 30,
+    @SerializedName("price_toman") val priceToman: Long = 0L,
+    @SerializedName("is_unlimited") val isUnlimited: Boolean = false,
 )
 
 data class PlanDto(
@@ -119,6 +130,14 @@ class WalletApiClient(
             .get()
             .build()
         executeList(req, object : TypeToken<List<PlanDto>>() {})
+    }
+
+    suspend fun getRialPlans(baseUrl: String): List<RialPlanDto> = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url("${base(baseUrl)}/api/v1/wallet/rial-plans")
+            .get()
+            .build()
+        executeList(req, object : TypeToken<List<RialPlanDto>>() {})
     }
 
     suspend fun createWebSso(baseUrl: String, token: String): WebSsoDto = withContext(Dispatchers.IO) {

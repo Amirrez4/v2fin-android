@@ -21,14 +21,56 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.10.2"
+
+      - name: Fetch official native libraries & rule sets (not committed to git)
+        run: |
+          set -euo pipefail
+          mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/jniLibs/armeabi-v7a app/src/main/assets/rules /tmp/v2fin_libs
+
+          # sing-box v1.11.4 (arm64-v8a & armeabi-v7a)
+          curl -fsSL -o /tmp/v2fin_libs/sb-arm64.tar.gz "https://github.com/SagerNet/sing-box/releases/download/v1.11.4/sing-box-1.11.4-android-arm64.tar.gz"
+          tar -xzf /tmp/v2fin_libs/sb-arm64.tar.gz -C /tmp/v2fin_libs
+          cp /tmp/v2fin_libs/sing-box-1.11.4-android-arm64/sing-box app/src/main/jniLibs/arm64-v8a/libsingbox.so
+
+          curl -fsSL -o /tmp/v2fin_libs/sb-armv7.tar.gz "https://github.com/SagerNet/sing-box/releases/download/v1.11.4/sing-box-1.11.4-android-armv7.tar.gz"
+          tar -xzf /tmp/v2fin_libs/sb-armv7.tar.gz -C /tmp/v2fin_libs
+          cp /tmp/v2fin_libs/sing-box-1.11.4-android-armv7/sing-box app/src/main/jniLibs/armeabi-v7a/libsingbox.so
+
+          # Xray-core v26.11.9 (arm64-v8a)
+          curl -fsSL -o /tmp/v2fin_libs/xray-arm64.zip "https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-android-arm64-v8a.zip"
+          unzip -q -o /tmp/v2fin_libs/xray-arm64.zip -d /tmp/v2fin_libs/xray-arm64
+          cp /tmp/v2fin_libs/xray-arm64/xray app/src/main/jniLibs/arm64-v8a/libxray.so
+
+          # hev-socks5-tunnel v2.21.0 (JNI .so from official AAR)
+          curl -fsSL -o /tmp/v2fin_libs/hev.aar "https://github.com/heiher/hev-socks5-tunnel/releases/download/2.21.0/hev-socks5-tunnel.aar"
+          unzip -q -o /tmp/v2fin_libs/hev.aar "jni/arm64-v8a/libhev-socks5-tunnel.so" "jni/armeabi-v7a/libhev-socks5-tunnel.so" -d /tmp/v2fin_libs/hev
+          cp /tmp/v2fin_libs/hev/jni/arm64-v8a/libhev-socks5-tunnel.so app/src/main/jniLibs/arm64-v8a/libhev-socks5-tunnel.so
+          cp /tmp/v2fin_libs/hev/jni/armeabi-v7a/libhev-socks5-tunnel.so app/src/main/jniLibs/armeabi-v7a/libhev-socks5-tunnel.so
+
+          chmod 755 app/src/main/jniLibs/arm64-v8a/*.so app/src/main/jniLibs/armeabi-v7a/*.so
+
+          # Iran sing-box rule sets
+          curl -fsSL -o app/src/main/assets/rules/geoip-ir.srs "https://github.com/Chocolate4U/Iran-sing-box-rules/releases/latest/download/geoip-ir.srs"
+          curl -fsSL -o app/src/main/assets/rules/geosite-ir.srs "https://github.com/Chocolate4U/Iran-sing-box-rules/releases/latest/download/geosite-ir.srs"
+
+          ls -lh app/src/main/jniLibs/arm64-v8a/ app/src/main/jniLibs/armeabi-v7a/ app/src/main/assets/rules/
+
       - name: Run unit tests & lint (direct + foss)
         run: gradle testDirectDebugUnitTest testFossDebugUnitTest lintDirectDebug lintFossDebug --no-daemon
+
       - name: Build direct & foss debug APKs
         env:
           V2FIN_API_BASE_URL: ${{ secrets.V2FIN_API_BASE_URL }}
           V2FIN_PORTAL_BASE_URL: ${{ secrets.V2FIN_PORTAL_BASE_URL }}
           V2FIN_TELEGRAM_BOT: ${{ secrets.V2FIN_TELEGRAM_BOT }}
         run: gradle assembleDirectDebug assembleFossDebug --no-daemon
+
+      - name: Verify native libraries are bundled inside direct APK
+        run: |
+          APK="app/build/outputs/apk/direct/debug/app-direct-debug.apk"
+          unzip -l "$APK" | grep -E "(libhev-socks5-tunnel\.so|libsingbox\.so|libxray\.so|geoip-ir\.srs|geosite-ir\.srs)"
+          unzip -l "$APK" | grep -q "lib/arm64-v8a/libhev-socks5-tunnel.so"
+
       - name: Upload APKs
         uses: actions/upload-artifact@v4
         with:
