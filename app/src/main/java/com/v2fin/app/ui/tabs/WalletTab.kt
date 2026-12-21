@@ -300,12 +300,33 @@ fun WalletTab(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(p.nameEn, fontWeight = FontWeight.Bold)
+                                val quotaTxt = if (p.isUnlimited) {
+                                    stringResource(R.string.plan_unlimited)
+                                } else {
+                                    stringResource(R.string.plan_quota_gb, p.quotaGb)
+                                }
+                                val devTxt = if (p.devices > 0) " · ${stringResource(R.string.plan_devices, p.devices)}" else ""
                                 Text(
-                                    text = String.format(Locale.US, "$%.2f / mo", p.price1mCents / 100.0),
-                                    style = MaterialTheme.typography.bodySmall,
+                                    text = if (p.isAddon) "$quotaTxt · Add-on" else "$quotaTxt$devTxt · FI",
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = if (p.isAddon) {
+                                        String.format(Locale.US, "$%.2f", p.price1mCents / 100.0)
+                                    } else {
+                                        String.format(
+                                            Locale.US,
+                                            "$%.2f/mo · 3m: $%.2f · 12m: $%.2f",
+                                            p.price1mCents / 100.0,
+                                            p.price3mCents / 100.0,
+                                            p.price12mCents / 100.0,
+                                        )
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = V2FinColors.Cyan,
                                 )
                             }
                             Button(onClick = { onBuyPlan(p.code) }) {

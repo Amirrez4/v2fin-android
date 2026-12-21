@@ -11,20 +11,30 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import com.v2fin.app.BuildConfig
+import com.v2fin.app.R
 import com.v2fin.app.SmartV2RayApp
 import com.v2fin.app.data.AppRepository
 import com.v2fin.app.data.AuthRepository
 import com.v2fin.app.data.TelemetryRepository
+import com.v2fin.app.data.remote.AppUpdateChecker
+import com.v2fin.app.data.remote.AppVersionInfoDto
 import com.v2fin.app.model.AuthState
 import com.v2fin.app.service.SmartVpnService
+import com.v2fin.app.ui.tabs.openExternalUrl
 import com.v2fin.app.ui.theme.AppLanguage
 import com.v2fin.app.ui.theme.ThemeMode
 import com.v2fin.app.ui.theme.V2FinTheme
@@ -93,6 +103,32 @@ class MainActivity : ComponentActivity() {
             }
 
             V2FinTheme(themeMode = themeMode, language = appLanguage) {
+                var forceUpdateInfo by remember { mutableStateOf<AppVersionInfoDto?>(null) }
+                LaunchedEffect(Unit) {
+                    val info = runCatching {
+                        AppUpdateChecker.fetchLatest(repository.loadSettings().apiBaseUrl)
+                    }.getOrNull()
+                    if (info != null && AppUpdateChecker.isForceUpdateRequired(BuildConfig.APP_VERSION, info.minSupportedVersion)) {
+                        forceUpdateInfo = info
+                    }
+                }
+
+                val fu = forceUpdateInfo
+                if (fu != null) {
+                    val dlUrl = fu.downloadUrl.ifBlank { fu.githubReleasesUrl }
+                    AlertDialog(
+                        onDismissRequest = {},
+                        properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
+                        title = { Text(stringResource(R.string.update_force_title)) },
+                        text = { Text(stringResource(R.string.update_force_desc, fu.latestVersion)) },
+                        confirmButton = {
+                            Button(onClick = { if (dlUrl.isNotBlank()) openExternalUrl(this@MainActivity, dlUrl) }) {
+                                Text(stringResource(R.string.update_download))
+                            }
+                        },
+                    )
+                }
+
                 val authState by authRepository.authState.collectAsState()
                 var wasAuthenticated by remember {
                     mutableStateOf(authState is AuthState.Authenticated)

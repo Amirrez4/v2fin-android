@@ -10,28 +10,40 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.v2fin.app.BuildConfig
 import com.v2fin.app.R
 import com.v2fin.app.core.BypassRegion
+import com.v2fin.app.data.remote.AppUpdateChecker
+import com.v2fin.app.data.remote.AppVersionInfoDto
 import com.v2fin.app.ui.theme.AppLanguage
 import com.v2fin.app.ui.theme.ThemeMode
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -168,6 +180,74 @@ fun SettingsTab(
 
         Button(onClick = onSyncNow, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.settings_sync_now))
+        }
+
+        // App update checker card
+        val context = LocalContext.current
+        val scope = rememberCoroutineScope()
+        var isCheckingUpdate by remember { mutableStateOf(false) }
+        var updateInfo by remember { mutableStateOf<AppVersionInfoDto?>(null) }
+        var updateStatusMsg by remember { mutableStateOf<String?>(null) }
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.update_title), fontWeight = FontWeight.Bold)
+                Text(
+                    text = stringResource(R.string.settings_version, BuildConfig.APP_VERSION),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (!updateStatusMsg.isNullOrBlank()) {
+                    Text(updateStatusMsg.orEmpty(), style = MaterialTheme.typography.bodySmall)
+                }
+                OutlinedButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !isCheckingUpdate,
+                    onClick = {
+                        isCheckingUpdate = true
+                        updateStatusMsg = null
+                        scope.launch {
+                            runCatching { AppUpdateChecker.fetchLatest(BuildConfig.DEFAULT_API_BASE_URL) }
+                                .onSuccess { info ->
+                                    updateInfo = info
+                                    updateStatusMsg = if (AppUpdateChecker.isUpdateAvailable(BuildConfig.APP_VERSION, info.latestVersion)) {
+                                        context.getString(R.string.update_available, info.latestVersion)
+                                    } else {
+                                        context.getString(R.string.update_up_to_date)
+                                    }
+                                }
+                                .onFailure { err ->
+                                    updateStatusMsg = err.message ?: "Update check failed"
+                                }
+                            isCheckingUpdate = false
+                        }
+                    },
+                ) {
+                    if (isCheckingUpdate) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.update_checking))
+                    } else {
+                        Text(stringResource(R.string.update_check))
+                    }
+                }
+                val latest = updateInfo
+                if (latest != null && AppUpdateChecker.isUpdateAvailable(BuildConfig.APP_VERSION, latest.latestVersion)) {
+                    val dlUrl = latest.downloadUrl.ifBlank { latest.githubReleasesUrl }
+                    if (dlUrl.isNotBlank()) {
+                        Button(
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = { openExternalUrl(context, dlUrl) },
+                        ) {
+                            Text(stringResource(R.string.update_download))
+                        }
+                    }
+                }
+            }
         }
 
         OutlinedButton(onClick = onSignOut, modifier = Modifier.fillMaxWidth()) {

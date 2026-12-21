@@ -75,6 +75,17 @@
     <string name="settings_version">نسخه %1$s</string>
     <string name="settings_sign_out">خروج از حساب</string>
     <string name="settings_sync_now">همگام‌سازی فوری کانفیگ‌ها</string>
+    <string name="update_title">بروزرسانی اپلیکیشن</string>
+    <string name="update_check">بررسی نسخه جدید</string>
+    <string name="update_checking">در حال بررسی…</string>
+    <string name="update_download">دانلود نسخه جدید</string>
+    <string name="update_up_to_date">نسخه شما به‌روز است</string>
+    <string name="update_available">نسخه جدید موجود است: %1$s</string>
+    <string name="update_force_title">آپدیت اجباری</string>
+    <string name="update_force_desc">نسخه فعلی شما دیگر پشتیبانی نمی‌شود. برای ادامه لطفاً نسخه جدید (%1$s) را دانلود و نصب کنید.</string>
+    <string name="plan_unlimited">نامحدود (مصرف منصفانه)</string>
+    <string name="plan_quota_gb">%1$d گیگابایت</string>
+    <string name="plan_devices">%1$d دستگاه</string>
 
     <string name="login_title">ورود به V2Fin</string>
     <string name="login_subtitle">کانفیگ‌ها به‌صورت خودکار دریافت و آپدیت می‌شوند.</string>

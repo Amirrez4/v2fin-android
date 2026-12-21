@@ -75,6 +75,17 @@
     <string name="settings_version">Version %1$s</string>
     <string name="settings_sign_out">Sign Out</string>
     <string name="settings_sync_now">Sync Configs Now</string>
+    <string name="update_title">App Updates</string>
+    <string name="update_check">Check for Updates</string>
+    <string name="update_checking">Checking…</string>
+    <string name="update_download">Download New Version</string>
+    <string name="update_up_to_date">You are on the latest version</string>
+    <string name="update_available">New version available: %1$s</string>
+    <string name="update_force_title">Update Required</string>
+    <string name="update_force_desc">Your current version is no longer supported. Please download and install the latest version (%1$s) to continue.</string>
+    <string name="plan_unlimited">Fair-use Unlimited</string>
+    <string name="plan_quota_gb">%1$d GB</string>
+    <string name="plan_devices">%1$d devices</string>
 
     <string name="login_title">Sign in to V2Fin</string>
     <string name="login_subtitle">Your configs sync automatically — no manual links required.</string>

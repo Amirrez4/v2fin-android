@@ -49,9 +49,9 @@ jobs:
 
           chmod 755 app/src/main/jniLibs/arm64-v8a/*.so app/src/main/jniLibs/armeabi-v7a/*.so
 
-          # Iran sing-box rule sets
-          curl -fsSL -o app/src/main/assets/rules/geoip-ir.srs "https://github.com/Chocolate4U/Iran-sing-box-rules/releases/latest/download/geoip-ir.srs"
-          curl -fsSL -o app/src/main/assets/rules/geosite-ir.srs "https://github.com/Chocolate4U/Iran-sing-box-rules/releases/latest/download/geosite-ir.srs"
+          # Iran sing-box rule sets (verified HTTP 200 on rule-set branch)
+          curl -fsSL -o app/src/main/assets/rules/geoip-ir.srs "https://raw.githubusercontent.com/Chocolate4U/Iran-sing-box-rules/rule-set/geoip-ir.srs"
+          curl -fsSL -o app/src/main/assets/rules/geosite-ir.srs "https://raw.githubusercontent.com/Chocolate4U/Iran-sing-box-rules/rule-set/geosite-ir.srs"
 
           ls -lh app/src/main/jniLibs/arm64-v8a/ app/src/main/jniLibs/armeabi-v7a/ app/src/main/assets/rules/
 
