@@ -21,6 +21,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.10.2"
+          cache-disabled: true
 
       - name: Fetch official native libraries & rule sets (not committed to git)
         run: |
@@ -56,7 +57,7 @@ jobs:
           ls -lh app/src/main/jniLibs/arm64-v8a/ app/src/main/jniLibs/armeabi-v7a/ app/src/main/assets/rules/
 
       - name: Run unit tests & lint (direct + foss)
-        run: gradle testDirectDebugUnitTest testFossDebugUnitTest lintDirectDebug lintFossDebug --no-daemon
+        run: gradle testDirectDebugUnitTest testFossDebugUnitTest lintDirectDebug lintFossDebug --no-daemon --stacktrace
 
       - name: Build direct & foss debug APKs
         env:
