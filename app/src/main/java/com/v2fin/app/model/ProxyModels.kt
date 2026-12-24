@@ -37,7 +37,8 @@ data class AppSettings(
     val minDwellTimeSeconds: Int = 90,
     val allowAutoOptimizeOnManual: Boolean = false,
     val speedTestPayloadBytes: Int = 1_048_576,
-    val optInPublicIpIspLookup: Boolean = false,
+    val optInPublicIpIspLookup: Boolean = true,
+    val backupSubUrls: List<String> = emptyList(),
     val notifyOnEmergencyFailover: Boolean = true,
     val notifyOnSmartSwitch: Boolean = false,
     val notifyOnBetterServerFound: Boolean = false,
@@ -49,7 +50,17 @@ data class AppSettings(
     val autoConnectOnLogin: Boolean = true
 )
 
+enum class VpnConnectionState {
+    DISCONNECTED,
+    CONNECTING,
+    CONNECTED,
+    DEGRADED,
+    CONNECTION_LOST,
+    CONNECTION_FAILED
+}
+
 data class VpnStatus(
+    val connectionState: VpnConnectionState = VpnConnectionState.DISCONNECTED,
     val isConnected: Boolean = false,
     val isConnecting: Boolean = false,
     val isProbing: Boolean = false,
@@ -57,10 +68,12 @@ data class VpnStatus(
     val activeName: String = "متصل نیست",
     val activeMetrics: ProxyMetrics? = null,
     val statusMessage: String = "آماده اتصال",
+    val errorReason: String = "",
     val metricsMap: Map<String, ProxyMetrics> = emptyMap(),
     val recentLogs: List<String> = emptyList(),
     val manualOverrideActive: Boolean = false,
     val activeServerSinceMs: Long = 0L,
+    val lastUpdatedEpochMs: Long = 0L,
     val probeStageMessage: String = "",
     val currentNetworkLabel: String = "",
     val currentOperatorLabel: String = "",

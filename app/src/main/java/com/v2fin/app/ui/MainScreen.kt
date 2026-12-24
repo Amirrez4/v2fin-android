@@ -31,12 +31,15 @@ import com.v2fin.app.core.BypassRegion
 import com.v2fin.app.core.RegionalBypassManager
 import com.v2fin.app.data.AppRepository
 import com.v2fin.app.data.AuthRepository
+import com.v2fin.app.data.local.SmartV2RayDatabase
+import com.v2fin.app.data.local.VpnSessionEntity
 import com.v2fin.app.data.remote.CrashAndDiagnosticUploader
 import com.v2fin.app.data.remote.CryptoAssetDto
 import com.v2fin.app.data.remote.CryptoInvoiceDto
 import com.v2fin.app.data.remote.PlanDto
 import com.v2fin.app.data.remote.ReferralSummaryDto
 import com.v2fin.app.data.remote.RialPlanDto
+import com.v2fin.app.data.remote.SubscriptionSyncManager
 import com.v2fin.app.data.remote.UsageResponseDto
 import com.v2fin.app.data.remote.WalletApiClient
 import com.v2fin.app.data.remote.WalletSummaryDto
@@ -47,6 +50,7 @@ import com.v2fin.app.ui.tabs.ConnectionUiState
 import com.v2fin.app.ui.tabs.SettingsTab
 import com.v2fin.app.ui.tabs.UsageTab
 import com.v2fin.app.ui.tabs.WalletTab
+import com.v2fin.app.ui.tabs.toUiState
 import com.v2fin.app.ui.tabs.openPortalInCustomTab
 import com.v2fin.app.ui.theme.AppLanguage
 import com.v2fin.app.ui.theme.ThemeMode
@@ -69,6 +73,7 @@ fun MainScreen(
     onLanguageChange: (AppLanguage) -> Unit,
     onConnectClick: () -> Unit,
     onDisconnectClick: () -> Unit,
+    onSelectProxy: (String) -> Unit = {},
     onSyncNowClick: () -> Unit,
     onLogoutClick: () -> Unit,
 ) {
@@ -77,15 +82,30 @@ fun MainScreen(
     val vpnStatus by SmartVpnService.status.collectAsState()
     val authState by authRepository.authState.collectAsState()
     val walletApi = remember { WalletApiClient() }
+    val db = remember { SmartV2RayDatabase.getInstance(context) }
+    val subSyncManager = remember { SubscriptionSyncManager() }
 
     val token = (authState as? AuthState.Authenticated)?.accessToken.orEmpty()
-    val username = (authState as? AuthState.Authenticated)?.account?.username.orEmpty()
+    val account = (authState as? AuthState.Authenticated)?.account ?: repository.loadClientAccount()
+    val username = account?.username.orEmpty()
     val baseUrl: String = remember { repository.loadSettings().apiBaseUrl }
+
+    val configs by repository.configsFlow.collectAsState()
+    val settingsState by repository.settingsFlow.collectAsState()
+    val savedSubUrls = remember(settingsState.subscriptionUrl, settingsState.backupSubUrls) {
+        (listOf(settingsState.subscriptionUrl) + settingsState.backupSubUrls)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+    }
 
     var currentTab by remember { mutableIntStateOf(0) }
     var usage by remember { mutableStateOf<UsageResponseDto?>(null) }
     var isUsageLoading by remember { mutableStateOf(false) }
     var usageError by remember { mutableStateOf<String?>(null) }
+    var recentSessions by remember { mutableStateOf<List<VpnSessionEntity>>(emptyList()) }
+    var isSubImporting by remember { mutableStateOf(false) }
+    var subImportMessage by remember { mutableStateOf<String?>(null) }
     val isSyncing by authRepository.isSyncing.collectAsState()
     var wallet by remember { mutableStateOf<WalletSummaryDto?>(null) }
     var walletError by remember { mutableStateOf<String?>(null) }
@@ -170,11 +190,11 @@ fun MainScreen(
         }
     }
 
-    val connState = when {
-        vpnStatus.isConnecting -> ConnectionUiState.CONNECTING
-        vpnStatus.isConnected -> ConnectionUiState.CONNECTED
-        else -> ConnectionUiState.DISCONNECTED
+    LaunchedEffect(currentTab, vpnStatus.connectionState, vpnStatus.activeTag) {
+        recentSessions = runCatching { db.vpnSessionDao().getRecent(20) }.getOrDefault(emptyList())
     }
+
+    val connState = vpnStatus.connectionState.toUiState()
 
     Scaffold(
         bottomBar = {
@@ -220,9 +240,14 @@ fun MainScreen(
                     activeRouteName = vpnStatus.activeTag,
                     latencyMs = (vpnStatus.activeMetrics?.ttfbMs ?: 0L).toInt().coerceAtLeast(0),
                     accountUsername = username,
+                    statusMessage = vpnStatus.statusMessage,
+                    errorReason = vpnStatus.errorReason,
                     isSyncing = isSyncing,
                     onToggleConnection = {
-                        if (connState == ConnectionUiState.CONNECTED || connState == ConnectionUiState.CONNECTING) {
+                        if (connState == ConnectionUiState.CONNECTED ||
+                            connState == ConnectionUiState.CONNECTING ||
+                            connState == ConnectionUiState.DEGRADED
+                        ) {
                             onDisconnectClick()
                         } else if (repository.loadConfigs().isEmpty()) {
                             Toast.makeText(
@@ -240,10 +265,41 @@ fun MainScreen(
 
                 1 -> UsageTab(
                     usage = usage,
+                    account = account,
+                    vpnStatus = vpnStatus,
+                    configs = configs,
+                    recentSessions = recentSessions,
                     isLoading = isUsageLoading,
+                    isSubImporting = isSubImporting,
                     errorMessage = usageError,
+                    subImportMessage = subImportMessage,
+                    savedSubUrls = savedSubUrls,
                     onSelectRangeDays = { loadUsageDays(it, showToast = false) },
                     onRefresh = { loadUsageDays(30, showToast = true) },
+                    onSelectProxy = onSelectProxy,
+                    onImportSubscriptions = { urls ->
+                        val cleaned = urls.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+                        val cur = repository.loadSettings()
+                        repository.saveSettings(
+                            cur.copy(
+                                subscriptionUrl = cleaned.firstOrNull().orEmpty(),
+                                backupSubUrls = cleaned.drop(1)
+                            )
+                        )
+                        isSubImporting = true
+                        subImportMessage = null
+                        scope.launch {
+                            val result = subSyncManager.fetchAndParse(cleaned, repository.loadConfigs())
+                            if (result.success && result.configs.isNotEmpty()) {
+                                repository.saveConfigs(result.configs)
+                                repository.saveLastSyncAtMs(result.fetchedAtMs)
+                                subImportMessage = "Synced ${result.configs.size} configs from ${result.usedEndpoint}"
+                            } else {
+                                subImportMessage = result.errorSummary.ifBlank { "Subscription update failed" }
+                            }
+                            isSubImporting = false
+                        }
+                    },
                 )
 
                 2 -> WalletTab(

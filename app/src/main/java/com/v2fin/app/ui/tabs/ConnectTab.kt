@@ -37,9 +37,26 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.v2fin.app.R
+import com.v2fin.app.model.VpnConnectionState
 import com.v2fin.app.ui.theme.V2FinColors
 
-enum class ConnectionUiState { DISCONNECTED, CONNECTING, CONNECTED }
+enum class ConnectionUiState {
+    DISCONNECTED,
+    CONNECTING,
+    CONNECTED,
+    DEGRADED,
+    CONNECTION_LOST,
+    CONNECTION_FAILED
+}
+
+fun VpnConnectionState.toUiState(): ConnectionUiState = when (this) {
+    VpnConnectionState.DISCONNECTED -> ConnectionUiState.DISCONNECTED
+    VpnConnectionState.CONNECTING -> ConnectionUiState.CONNECTING
+    VpnConnectionState.CONNECTED -> ConnectionUiState.CONNECTED
+    VpnConnectionState.DEGRADED -> ConnectionUiState.DEGRADED
+    VpnConnectionState.CONNECTION_LOST -> ConnectionUiState.CONNECTION_LOST
+    VpnConnectionState.CONNECTION_FAILED -> ConnectionUiState.CONNECTION_FAILED
+}
 
 @Composable
 fun ConnectTab(
@@ -48,14 +65,35 @@ fun ConnectTab(
     activeRouteName: String,
     latencyMs: Int,
     accountUsername: String,
+    statusMessage: String = "",
+    errorReason: String = "",
     isSyncing: Boolean = false,
     onToggleConnection: () -> Unit,
     onSyncClick: () -> Unit,
 ) {
     val ringBrush = when (state) {
         ConnectionUiState.CONNECTED -> Brush.linearGradient(listOf(V2FinColors.Emerald, V2FinColors.Cyan))
-        ConnectionUiState.CONNECTING -> Brush.linearGradient(listOf(V2FinColors.Amber, V2FinColors.Cyan))
+        ConnectionUiState.CONNECTING,
+        ConnectionUiState.DEGRADED -> Brush.linearGradient(listOf(V2FinColors.Amber, V2FinColors.Cyan))
+        ConnectionUiState.CONNECTION_LOST,
+        ConnectionUiState.CONNECTION_FAILED -> Brush.linearGradient(listOf(V2FinColors.Rose, V2FinColors.Amber))
         ConnectionUiState.DISCONNECTED -> Brush.linearGradient(listOf(V2FinColors.Cyan, V2FinColors.Purple))
+    }
+
+    val stateLabel = when (state) {
+        ConnectionUiState.CONNECTED -> stringResource(R.string.status_connected)
+        ConnectionUiState.CONNECTING -> stringResource(R.string.status_connecting)
+        ConnectionUiState.DEGRADED -> stringResource(R.string.status_degraded)
+        ConnectionUiState.CONNECTION_LOST -> stringResource(R.string.status_connection_lost)
+        ConnectionUiState.CONNECTION_FAILED -> stringResource(R.string.status_connection_failed)
+        ConnectionUiState.DISCONNECTED -> stringResource(R.string.status_disconnected)
+    }
+
+    val stateColor = when (state) {
+        ConnectionUiState.CONNECTED -> V2FinColors.Emerald
+        ConnectionUiState.CONNECTING, ConnectionUiState.DEGRADED -> V2FinColors.Amber
+        ConnectionUiState.CONNECTION_LOST, ConnectionUiState.CONNECTION_FAILED -> V2FinColors.Rose
+        ConnectionUiState.DISCONNECTED -> MaterialTheme.colorScheme.onBackground
     }
 
     Column(
@@ -106,7 +144,7 @@ fun ConnectTab(
             }
         }
 
-        Spacer(modifier = Modifier.height(36.dp))
+        Spacer(modifier = Modifier.height(32.dp))
 
         Box(
             modifier = Modifier
@@ -129,39 +167,49 @@ fun ConnectTab(
                 Icon(
                     imageVector = Icons.Default.PowerSettingsNew,
                     contentDescription = null,
-                    tint = if (state == ConnectionUiState.CONNECTED) V2FinColors.Emerald else V2FinColors.Cyan,
+                    tint = stateColor,
                     modifier = Modifier.size(68.dp),
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(18.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
         Text(
-            text = when (state) {
-                ConnectionUiState.CONNECTED -> stringResource(R.string.status_connected)
-                ConnectionUiState.CONNECTING -> stringResource(R.string.status_connecting)
-                ConnectionUiState.DISCONNECTED -> stringResource(R.string.status_disconnected)
-            },
+            text = stateLabel,
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
-            color = when (state) {
-                ConnectionUiState.CONNECTED -> V2FinColors.Emerald
-                ConnectionUiState.CONNECTING -> V2FinColors.Amber
-                ConnectionUiState.DISCONNECTED -> MaterialTheme.colorScheme.onBackground
-            },
+            color = stateColor,
         )
         Text(
-            text = if (state == ConnectionUiState.CONNECTED) {
-                stringResource(R.string.tap_to_disconnect)
-            } else {
-                stringResource(R.string.tap_to_connect)
+            text = statusMessage.ifBlank {
+                if (state == ConnectionUiState.CONNECTED || state == ConnectionUiState.DEGRADED) {
+                    stringResource(R.string.tap_to_disconnect)
+                } else {
+                    stringResource(R.string.tap_to_connect)
+                }
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
-        Spacer(modifier = Modifier.height(28.dp))
+        if (errorReason.isNotBlank()) {
+            Spacer(modifier = Modifier.height(12.dp))
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+            ) {
+                Text(
+                    text = errorReason,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(12.dp),
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(24.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),

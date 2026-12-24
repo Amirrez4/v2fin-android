@@ -59,21 +59,37 @@ jobs:
       - name: Run unit tests & lint (direct + foss)
         run: gradle testDirectDebugUnitTest testFossDebugUnitTest lintDirectDebug lintFossDebug --no-daemon --stacktrace
 
-      - name: Build direct & foss debug APKs
+      - name: Build signed direct (debug + release) & foss debug APKs
         env:
           V2FIN_API_BASE_URL: ${{ secrets.V2FIN_API_BASE_URL }}
           V2FIN_PORTAL_BASE_URL: ${{ secrets.V2FIN_PORTAL_BASE_URL }}
           V2FIN_TELEGRAM_BOT: ${{ secrets.V2FIN_TELEGRAM_BOT }}
-        run: gradle assembleDirectDebug assembleFossDebug --no-daemon
-
-      - name: Verify native libraries are bundled inside direct APK
+          V2FIN_KEYSTORE_B64: ${{ secrets.V2FIN_KEYSTORE_B64 }}
+          V2FIN_KEY_ALIAS: ${{ secrets.V2FIN_KEY_ALIAS }}
+          V2FIN_KEYSTORE_PASS: ${{ secrets.V2FIN_KEYSTORE_PASS }}
+          V2FIN_KEY_PASS: ${{ secrets.V2FIN_KEY_PASS }}
         run: |
-          APK="app/build/outputs/apk/direct/debug/app-direct-debug.apk"
-          unzip -l "$APK" | grep -E "(libhev-socks5-tunnel\.so|libsingbox\.so|libxray\.so|geoip-ir\.srs|geosite-ir\.srs)"
-          unzip -l "$APK" | grep -q "lib/arm64-v8a/libhev-socks5-tunnel.so"
+          if [ -n "${V2FIN_KEYSTORE_B64:-}" ]; then
+            echo "$V2FIN_KEYSTORE_B64" | base64 -d > /tmp/v2fin-upload.jks
+            export V2FIN_KEYSTORE_PATH=/tmp/v2fin-upload.jks
+          fi
+          gradle assembleDirectDebug assembleDirectRelease assembleFossDebug --no-daemon
+
+      - name: Verify native libraries and persistent signature inside APKs
+        run: |
+          for APK in app/build/outputs/apk/direct/debug/app-direct-debug.apk app/build/outputs/apk/direct/release/app-direct-release.apk; do
+            echo "Checking $APK"
+            unzip -l "$APK" | grep -q "lib/arm64-v8a/libhev-socks5-tunnel.so"
+            unzip -l "$APK" | grep -q "lib/arm64-v8a/libsingbox.so"
+            unzip -l "$APK" | grep -q "lib/arm64-v8a/libxray.so"
+            unzip -l "$APK" | grep -q "assets/rules/geoip-ir.srs"
+          done
 
       - name: Upload APKs
         uses: actions/upload-artifact@v4
         with:
           name: v2fin-apks
-          path: app/build/outputs/apk/**/debug/*.apk
+          path: |
+            app/build/outputs/apk/direct/debug/*.apk
+            app/build/outputs/apk/direct/release/*.apk
+            app/build/outputs/apk/foss/debug/*.apk

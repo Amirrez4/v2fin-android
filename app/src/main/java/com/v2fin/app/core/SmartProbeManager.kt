@@ -1,6 +1,7 @@
 package com.v2fin.app.core
 
 import android.net.TrafficStats
+import com.v2fin.app.domain.probe.CdnHealthTracker
 import com.v2fin.app.domain.probe.HysteresisPolicy
 import com.v2fin.app.domain.probe.ProbeScoreCalculator
 import com.v2fin.app.domain.probe.SpeedMeasurementEngine
@@ -34,6 +35,7 @@ class SmartProbeManager(
     companion object {
         const val URL_204 = "https://cp.cloudflare.com/generate_204"
         const val URL_204_FALLBACK = "https://www.gstatic.com/generate_204"
+        const val URL_204_BACKUP = "https://detectportal.firefox.com/canonical.txt"
         private const val URL_SPEED_BASE = "https://speed.cloudflare.com/__down?bytes="
         private const val TOP_CANDIDATES_FOR_SPEED = 6
         const val FAST_CONNECT_TIMEOUT_MS = 4000L
@@ -67,10 +69,60 @@ class SmartProbeManager(
     private val speedEngine = SpeedMeasurementEngine()
     private val latestMetrics = ConcurrentHashMap<String, ProxyMetrics>()
     private val recentFailures = ConcurrentHashMap<String, Int>()
+    val cdnHealthTracker = CdnHealthTracker()
 
     suspend fun isActiveServerHealthy(activeTag: String): Boolean = withContext(Dispatchers.IO) {
         if (activeTag.isBlank() || !isNetworkOnline()) return@withContext false
         testSingle204(activeTag) > 0
+    }
+
+    suspend fun measureActiveServerDelayMs(activeTag: String): Long = withContext(Dispatchers.IO) {
+        if (activeTag.isBlank() || !isNetworkOnline()) return@withContext -1L
+        testSingle204(activeTag)
+    }
+
+    /**
+     * Verifies real end-to-end tunnel connectivity (TCP + TLS + HTTP 204, zero ICMP dependency)
+     * before the VPN service may transition from CONNECTING to CONNECTED.
+     */
+    suspend fun verifyTunnelConnectivity(
+        configs: List<ProxyConfig>,
+        preferredTag: String,
+    ): Pair<ProxyConfig, Long>? = withContext(Dispatchers.IO) {
+        if (configs.isEmpty() || !isNetworkOnline()) return@withContext null
+        val preferred = configs.find { it.tag == preferredTag }
+        val orderedOthers = cdnHealthTracker.prioritizeConfigs(configs.filterNot { it.tag == preferredTag })
+        val candidates = (listOfNotNull(preferred) + orderedOthers).take(6)
+
+        for (cfg in candidates) {
+            if (!isNetworkOnline()) return@withContext null
+            val delayMs = testSingle204(cfg.tag)
+            if (delayMs > 0) {
+                cdnHealthTracker.recordSuccess(cfg, delayMs)
+                clearFailure(cfg.tag)
+                val initialMetrics = ProxyMetrics(
+                    tag = cfg.tag,
+                    ttfbMs = delayMs,
+                    stabilityRate = 1.0,
+                    score = ProbeScoreCalculator.computeScore(
+                        downloadMbps = 1.0,
+                        stabilityRate = 1.0,
+                        ttfbMs = delayMs,
+                        jitterMs = 0.0
+                    ),
+                    isAlive = true,
+                    lastTestedAt = System.currentTimeMillis(),
+                    confidence = 0.5
+                )
+                latestMetrics[cfg.tag] = initialMetrics
+                onMetricsUpdated(latestMetrics.toMap())
+                return@withContext cfg to delayMs
+            } else {
+                cdnHealthTracker.recordFailure(cfg)
+                recordFailure(cfg.tag)
+            }
+        }
+        null
     }
 
     private suspend fun measureCurrentDeviceRxKBps(): Long = withContext(Dispatchers.IO) {
@@ -127,15 +179,18 @@ class SmartProbeManager(
             onProgress("بررسی سلامت ${configs.size} کانفیگ...", 0, configs.size)
             val stage1Survivors = mutableListOf<Pair<ProxyConfig, Long>>()
 
-            for ((index, cfg) in configs.withIndex()) {
+            val prioritized = cdnHealthTracker.prioritizeConfigs(configs)
+            for ((index, cfg) in prioritized.withIndex()) {
                 if (!isNetworkOnline()) {
                     onLog("اتصال شبکه در حین تست قطع شد؛ ادامه تست متوقف شد.")
                     return@withContext
                 }
                 val ttfb = testSingle204(cfg.tag)
                 if (ttfb > 0) {
+                    cdnHealthTracker.recordSuccess(cfg, ttfb)
                     stage1Survivors.add(cfg to ttfb)
                 } else if (isNetworkOnline()) {
+                    cdnHealthTracker.recordFailure(cfg)
                     recordFailure(cfg.tag)
                     val deadMetrics = ProxyMetrics(
                         tag = cfg.tag,
@@ -313,7 +368,10 @@ class SmartProbeManager(
         val primary = execute204Request(URL_204)
         if (primary.latencyMs > 0) return primary.latencyMs
         if (primary.localRefused) return -1L
-        return execute204Request(URL_204_FALLBACK).latencyMs
+        val fallback = execute204Request(URL_204_FALLBACK)
+        if (fallback.latencyMs > 0) return fallback.latencyMs
+        if (fallback.localRefused) return -1L
+        return execute204Request(URL_204_BACKUP).latencyMs
     }
 
     private data class Probe204Result(val latencyMs: Long, val localRefused: Boolean = false)

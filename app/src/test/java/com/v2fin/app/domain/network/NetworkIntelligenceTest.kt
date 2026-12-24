@@ -55,4 +55,28 @@ class NetworkIntelligenceTest {
         assertEquals("AS44244", parsed.ispAsn)
         assertEquals(IspSource.OPT_IN_PUBLIC_IP, parsed.source)
     }
+
+    @Test
+    fun ispDetectorParsesMultiProviderJsonAndSkipsUnvalidatedWifi() {
+        val ipApiCo = """{"asn":"AS58224","org":"TCI"}"""
+        val parsedIpApi = IspDetector.parseIspJson(ipApiCo)
+        assertEquals("TCI", parsedIpApi.ispName)
+        assertEquals("AS58224", parsedIpApi.ispAsn)
+
+        val ipSb = """{"asn":43754,"asn_organization":"Asiatech"}"""
+        val parsedIpSb = IspDetector.parseIspJson(ipSb)
+        assertEquals("Asiatech", parsedIpSb.ispName)
+        assertEquals("AS43754", parsedIpSb.ispAsn)
+
+        // Connected to Wi-Fi without actual internet (not validated) -> MUST NOT perform lookup
+        val detector = IspDetector()
+        val unvalidated = detector.resolveWifiIsp(
+            userAssignedLabel = null,
+            optInPublicIpLookup = true,
+            isVpnActive = false,
+            isNetworkValidated = false
+        )
+        assertEquals("", unvalidated.ispName)
+        assertEquals(IspSource.NONE, unvalidated.source)
+    }
 }

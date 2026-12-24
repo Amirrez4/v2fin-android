@@ -8,6 +8,9 @@
 
     <string name="status_connected">Connected</string>
     <string name="status_connecting">Connecting…</string>
+    <string name="status_degraded">Degraded Connection</string>
+    <string name="status_connection_lost">Connection Lost</string>
+    <string name="status_connection_failed">Connection Failed</string>
     <string name="status_disconnected">Disconnected</string>
     <string name="tap_to_connect">Tap to Connect</string>
     <string name="tap_to_disconnect">Tap to Disconnect</string>
@@ -18,15 +21,34 @@
     <string name="latency_ms">%1$d ms</string>
 
     <string name="usage_title">Service &amp; Usage</string>
+    <string name="usage_tab_quota">Subscription</string>
+    <string name="usage_tab_stats">Live Stats &amp; Configs</string>
+    <string name="usage_total_limit">Total Quota</string>
     <string name="usage_remaining">Remaining</string>
     <string name="usage_used">Used</string>
     <string name="usage_unlimited">Fair-use Unlimited</string>
+    <string name="usage_expiry">Expires</string>
+    <string name="usage_days_left">%1$d days</string>
+    <string name="usage_no_expiry">No expiry</string>
+    <string name="usage_last_updated">Last updated: %1$s</string>
+    <string name="usage_no_snapshots">No session history yet</string>
     <string name="usage_range_7d">7D</string>
     <string name="usage_range_30d">30D</string>
     <string name="usage_range_custom">Custom</string>
     <string name="usage_download">Download</string>
     <string name="usage_upload">Upload</string>
     <string name="usage_refresh">Refresh Usage</string>
+
+    <string name="stats_active_title">Active Tunnel &amp; Server</string>
+    <string name="stats_state">State</string>
+    <string name="stats_duration">Duration</string>
+    <string name="stats_history_title">Used Config History</string>
+    <string name="stats_configs_title">Available Configs (%1$d)</string>
+    <string name="stats_use_btn">Use</string>
+    <string name="sub_import_title">Multi-Endpoint Subscription</string>
+    <string name="sub_import_desc">Import or update from direct/IPv4/IPv6/CDN URLs (supports without VPN when reachable).</string>
+    <string name="sub_urls_label">Subscription URLs (one per line)</string>
+    <string name="sub_import_btn">Import / Update Subscription</string>
 
     <string name="wallet_title">Wallet &amp; Billing</string>
     <string name="wallet_balance">Balance</string>

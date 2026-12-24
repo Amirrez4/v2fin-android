@@ -176,3 +176,35 @@ interface NetworkProfileDao {
     @Query("DELETE FROM network_profiles WHERE profileId = :profileId")
     suspend fun deleteById(profileId: String)
 }
+
+@Dao
+interface VpnSessionDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(session: VpnSessionEntity): Long
+
+    @Query(
+        """
+        UPDATE vpn_sessions
+        SET endedAtMs = :endedAtMs,
+            rxBytes = :rxBytes,
+            txBytes = :txBytes,
+            avgDelayMs = :avgDelayMs,
+            finalState = :finalState
+        WHERE id = :id
+        """
+    )
+    suspend fun finishSession(
+        id: Long,
+        endedAtMs: Long,
+        rxBytes: Long,
+        txBytes: Long,
+        avgDelayMs: Long,
+        finalState: String
+    )
+
+    @Query("SELECT * FROM vpn_sessions ORDER BY startedAtMs DESC LIMIT :limit")
+    suspend fun getRecent(limit: Int = 50): List<VpnSessionEntity>
+
+    @Query("SELECT * FROM vpn_sessions WHERE startedAtMs >= :sinceMs ORDER BY startedAtMs DESC")
+    suspend fun getSince(sinceMs: Long): List<VpnSessionEntity>
+}

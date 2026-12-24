@@ -37,10 +37,15 @@ data class NetworkContext(
             if (isRoaming) "$op (Roaming)" else op
         }
         NetworkType.WIFI -> {
-            if (ispName.isNotBlank()) "WiFi • $ispName" else "WiFi"
+            val base = if (ispName.isNotBlank()) {
+                val asnTag = if (ispAsn.isNotBlank()) " ($ispAsn)" else ""
+                "WiFi • $ispName$asnTag"
+            } else "WiFi"
+            if (!isValidated) "$base (No Internet)" else base
         }
         NetworkType.ETHERNET -> {
-            if (ispName.isNotBlank()) "Ethernet • $ispName" else "Ethernet"
+            val base = if (ispName.isNotBlank()) "Ethernet • $ispName" else "Ethernet"
+            if (!isValidated) "$base (No Internet)" else base
         }
         else -> networkType.label
     }

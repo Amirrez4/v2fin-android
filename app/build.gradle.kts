@@ -24,8 +24,8 @@ android {
         applicationId = "com.v2fin.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 7
-        versionName = "2.1.3"
+        versionCode = 8
+        versionName = "2.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -33,7 +33,23 @@ android {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
 
-        buildConfigField("String", "APP_VERSION", "\"2.1.3\"")
+        buildConfigField("String", "APP_VERSION", "\"2.2.0\"")
+    }
+
+    signingConfigs {
+        create("v2fin") {
+            val ksPath = propOrEnv("V2FIN_KEYSTORE_PATH", System.getProperty("user.home") + "/.android/v2fin-upload.jks")
+            val ksPass = propOrEnv("V2FIN_KEYSTORE_PASS")
+            val kAlias = propOrEnv("V2FIN_KEY_ALIAS", "v2fin")
+            val kPass = propOrEnv("V2FIN_KEY_PASS")
+            val ksFile = file(ksPath)
+            if (ksFile.exists() && ksPass.isNotBlank() && kPass.isNotBlank()) {
+                storeFile = ksFile
+                storePassword = ksPass
+                keyAlias = kAlias
+                keyPassword = kPass
+            }
+        }
     }
 
     flavorDimensions += "distribution"
@@ -66,8 +82,17 @@ android {
     }
 
     buildTypes {
+        val v2finSigning = signingConfigs.getByName("v2fin")
+        getByName("debug") {
+            if (v2finSigning.storeFile?.exists() == true) {
+                signingConfig = v2finSigning
+            }
+        }
         release {
             isMinifyEnabled = false
+            if (v2finSigning.storeFile?.exists() == true) {
+                signingConfig = v2finSigning
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

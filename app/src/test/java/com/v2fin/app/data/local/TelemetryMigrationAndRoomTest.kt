@@ -109,4 +109,60 @@ class TelemetryMigrationAndRoomTest {
         assertTrue(lines[0].contains("download_mbps"))
         assertTrue(lines[1].contains("Irancell"))
     }
+
+    @Test
+    fun roomMigration1To2PreservesExistingRowsAndCreatesVpnSessionsTable() = runTest {
+        val dbName = "migration_1_to_2_test.db"
+        val dbFile = context.getDatabasePath(dbName)
+        dbFile.parentFile?.mkdirs()
+        if (dbFile.exists()) dbFile.delete()
+
+        val v1SqlDb = android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(dbFile, null)
+        v1SqlDb.execSQL("CREATE TABLE IF NOT EXISTS `probe_samples` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `epochMs` INTEGER NOT NULL, `hourOfDay` INTEGER NOT NULL, `dayOfWeek` INTEGER NOT NULL, `source` TEXT NOT NULL, `configTag` TEXT NOT NULL, `configName` TEXT NOT NULL, `protocol` TEXT NOT NULL, `transport` TEXT NOT NULL, `security` TEXT NOT NULL, `server` TEXT NOT NULL, `port` INTEGER NOT NULL, `alive` INTEGER NOT NULL, `ttfbMs` INTEGER NOT NULL, `downloadMbps` REAL NOT NULL, `stabilityPct` INTEGER NOT NULL, `jitterMs` REAL NOT NULL, `score` REAL NOT NULL, `confidence` REAL NOT NULL, `errorCategory` TEXT NOT NULL, `networkType` TEXT NOT NULL, `operatorName` TEXT NOT NULL, `operatorNormalized` TEXT NOT NULL, `mccMnc` TEXT NOT NULL, `ispName` TEXT NOT NULL, `ispAsn` TEXT NOT NULL, `networkProfileId` TEXT NOT NULL, `isMetered` INTEGER NOT NULL, `isRoaming` INTEGER NOT NULL, `correlationId` TEXT NOT NULL, `legacyRowHash` TEXT)")
+        v1SqlDb.execSQL("CREATE TABLE IF NOT EXISTS `network_contexts` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `capturedAtMs` INTEGER NOT NULL, `networkType` TEXT NOT NULL, `operatorName` TEXT NOT NULL, `operatorNormalized` TEXT NOT NULL, `mccMnc` TEXT NOT NULL, `ispName` TEXT NOT NULL, `ispAsn` TEXT NOT NULL, `ispSource` TEXT NOT NULL, `networkProfileId` TEXT NOT NULL, `isMetered` INTEGER NOT NULL, `isRoaming` INTEGER NOT NULL, `isValidated` INTEGER NOT NULL)")
+        v1SqlDb.execSQL("CREATE TABLE IF NOT EXISTS `config_metadata` (`configTag` TEXT NOT NULL, `isFavorite` INTEGER NOT NULL, `groupTag` TEXT NOT NULL, `notes` TEXT NOT NULL, `addedAtMs` INTEGER NOT NULL, `lastUsedAtMs` INTEGER NOT NULL, PRIMARY KEY(`configTag`))")
+        v1SqlDb.execSQL("CREATE TABLE IF NOT EXISTS `diagnostic_logs` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `timestampMs` INTEGER NOT NULL, `level` TEXT NOT NULL, `category` TEXT NOT NULL, `correlationId` TEXT NOT NULL, `message` TEXT NOT NULL)")
+        v1SqlDb.execSQL("CREATE TABLE IF NOT EXISTS `network_profiles` (`profileId` TEXT NOT NULL, `displayLabel` TEXT NOT NULL, `networkType` TEXT NOT NULL, `userAssignedIsp` TEXT NOT NULL, `createdAtMs` INTEGER NOT NULL, `updatedAtMs` INTEGER NOT NULL, PRIMARY KEY(`profileId`))")
+        v1SqlDb.execSQL("CREATE INDEX IF NOT EXISTS `index_probe_samples_epochMs` ON `probe_samples` (`epochMs`)")
+        v1SqlDb.execSQL("CREATE INDEX IF NOT EXISTS `index_probe_samples_configTag_epochMs` ON `probe_samples` (`configTag`, `epochMs`)")
+        v1SqlDb.execSQL("CREATE INDEX IF NOT EXISTS `index_probe_samples_networkType_operatorNormalized_epochMs` ON `probe_samples` (`networkType`, `operatorNormalized`, `epochMs`)")
+        v1SqlDb.execSQL("CREATE INDEX IF NOT EXISTS `index_probe_samples_protocol_transport_security` ON `probe_samples` (`protocol`, `transport`, `security`)")
+        v1SqlDb.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_probe_samples_legacyRowHash` ON `probe_samples` (`legacyRowHash`)")
+        v1SqlDb.execSQL("CREATE INDEX IF NOT EXISTS `index_network_contexts_capturedAtMs` ON `network_contexts` (`capturedAtMs`)")
+        v1SqlDb.execSQL("CREATE INDEX IF NOT EXISTS `index_diagnostic_logs_timestampMs` ON `diagnostic_logs` (`timestampMs`)")
+        v1SqlDb.execSQL("CREATE INDEX IF NOT EXISTS `index_diagnostic_logs_level_category` ON `diagnostic_logs` (`level`, `category`)")
+        v1SqlDb.execSQL("INSERT INTO probe_samples (epochMs, hourOfDay, dayOfWeek, source, configTag, configName, protocol, transport, security, server, port, alive, ttfbMs, downloadMbps, stabilityPct, jitterMs, score, confidence, errorCategory, networkType, operatorName, operatorNormalized, mccMnc, ispName, ispAsn, networkProfileId, isMetered, isRoaming, correlationId, legacyRowHash) VALUES (1760000000000, 10, 2, 'foreground', 'legacy_tag', 'Legacy-Node', 'VLESS', 'tcp', 'reality', '1.2.3.4', 443, 1, 220, 25.0, 100, 8.0, 0.85, 0.9, '', 'WiFi', 'WiFi', 'WiFi', '', 'Shatel', 'AS44244', 'wifi_1', 0, 0, 'corr1', 'hash1')")
+        v1SqlDb.version = 1
+        v1SqlDb.close()
+
+        val migratedDb = Room.databaseBuilder(context, SmartV2RayDatabase::class.java, dbName)
+            .addMigrations(*DatabaseMigrations.ALL)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val samples = migratedDb.probeSampleDao().getAllAscending()
+            assertEquals(1, samples.size)
+            assertEquals("legacy_tag", samples[0].configTag)
+
+            val insertedId = migratedDb.vpnSessionDao().insert(
+                VpnSessionEntity(
+                    configTag = "cf_ws",
+                    configName = "CF-WS",
+                    protocol = "VLESS",
+                    server = "188.114.99.224",
+                    port = 2053,
+                    startedAtMs = 1760000001000L,
+                    finalState = "CONNECTED",
+                    networkLabel = "WiFi (AS44244)"
+                )
+            )
+            assertTrue(insertedId > 0L)
+            val sessions = migratedDb.vpnSessionDao().getRecent(10)
+            assertEquals(1, sessions.size)
+            assertEquals("cf_ws", sessions[0].configTag)
+        } finally {
+            migratedDb.close()
+            dbFile.delete()
+        }
+    }
 }

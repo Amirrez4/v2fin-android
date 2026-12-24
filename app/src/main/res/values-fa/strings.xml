@@ -8,6 +8,9 @@
 
     <string name="status_connected">متصل</string>
     <string name="status_connecting">در حال اتصال…</string>
+    <string name="status_degraded">اتصال ناپایدار</string>
+    <string name="status_connection_lost">اتصال قطع شد</string>
+    <string name="status_connection_failed">خطا در اتصال</string>
     <string name="status_disconnected">قطع</string>
     <string name="tap_to_connect">برای اتصال لمس کنید</string>
     <string name="tap_to_disconnect">برای قطع اتصال لمس کنید</string>
@@ -18,15 +21,34 @@
     <string name="latency_ms">%1$d میلی‌ثانیه</string>
 
     <string name="usage_title">وضعیت سرویس و مصرف</string>
+    <string name="usage_tab_quota">اشتراک و حجم</string>
+    <string name="usage_tab_stats">آمار زنده و کانفیگ‌ها</string>
+    <string name="usage_total_limit">حجم کل</string>
     <string name="usage_remaining">باقی‌مانده</string>
     <string name="usage_used">مصرف‌شده</string>
     <string name="usage_unlimited">نامحدود (مصرف منصفانه)</string>
+    <string name="usage_expiry">تاریخ انقضا</string>
+    <string name="usage_days_left">%1$d روز</string>
+    <string name="usage_no_expiry">بدون محدودیت زمانی</string>
+    <string name="usage_last_updated">آخرین بروزرسانی: %1$s</string>
+    <string name="usage_no_snapshots">هنوز تاریخچه اتصالی ثبت نشده</string>
     <string name="usage_range_7d">۷ روز</string>
     <string name="usage_range_30d">۳۰ روز</string>
     <string name="usage_range_custom">بازه دلخواه</string>
     <string name="usage_download">دانلود</string>
     <string name="usage_upload">آپلود</string>
     <string name="usage_refresh">بروزرسانی مصرف</string>
+
+    <string name="stats_active_title">تونل و سرور فعال</string>
+    <string name="stats_state">وضعیت</string>
+    <string name="stats_duration">مدت اتصال</string>
+    <string name="stats_history_title">تاریخچه کانفیگ‌های استفاده‌شده</string>
+    <string name="stats_configs_title">کانفیگ‌های در دسترس (%1$d)</string>
+    <string name="stats_use_btn">انتخاب</string>
+    <string name="sub_import_title">دریافت چندمسیره Subscription</string>
+    <string name="sub_import_desc">دریافت و بروزرسانی از مسیرهای IPv4 / IPv6 / CDN (در صورت دسترس‌پذیری بدون VPN نیز کار می‌کند).</string>
+    <string name="sub_urls_label">لینک‌های Subscription (هر خط یک لینک)</string>
+    <string name="sub_import_btn">دریافت / بروزرسانی Subscription</string>
 
     <string name="wallet_title">کیف پول و شارژ</string>
     <string name="wallet_balance">موجودی</string>

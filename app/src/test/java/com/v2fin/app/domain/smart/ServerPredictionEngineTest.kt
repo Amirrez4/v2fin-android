@@ -83,4 +83,36 @@ class ServerPredictionEngineTest {
         val ranked = engine.rankCandidates(configs, samples, ctx, nowMs = now, manualOverrideTag = "srv_a")
         assertEquals("srv_a", ranked.first().configTag)
     }
+
+    @Test
+    fun prefersConfigMatchingDetectedWifiIspAndAsn() {
+        val now = 1_760_000_000_000L
+        val configs = listOf(sampleCfg("srv_a", "Node-A"), sampleCfg("srv_b", "Node-B"))
+        val samples = listOf(
+            // srv_a performed slightly better globally on another ISP, poorly on Shatel AS44244
+            ProbeSampleEntity(
+                epochMs = now - 300_000, hourOfDay = 14, dayOfWeek = 2, source = "foreground",
+                configTag = "srv_a", configName = "Node-A", protocol = "VLESS", transport = "tcp",
+                security = "reality", server = "1.1.1.1", port = 443, alive = true,
+                ttfbMs = 180, downloadMbps = 35.0, stabilityPct = 100, jitterMs = 8.0, score = 0.85,
+                networkType = "WiFi", operatorNormalized = "WiFi", ispName = "TCI", ispAsn = "AS58224"
+            ),
+            ProbeSampleEntity(
+                epochMs = now - 300_000, hourOfDay = 14, dayOfWeek = 2, source = "foreground",
+                configTag = "srv_b", configName = "Node-B", protocol = "VLESS", transport = "ws",
+                security = "tls", server = "2.2.2.2", port = 443, alive = true,
+                ttfbMs = 210, downloadMbps = 30.0, stabilityPct = 100, jitterMs = 10.0, score = 0.82,
+                networkType = "WiFi", operatorNormalized = "WiFi", ispName = "Aria Shatel", ispAsn = "AS44244"
+            )
+        )
+        val shatelCtx = NetworkContext(
+            networkType = NetworkType.WIFI,
+            operatorNormalized = "WiFi",
+            ispName = "Aria Shatel",
+            ispAsn = "AS44244"
+        )
+        val best = engine.predictBest(configs, samples, shatelCtx, nowMs = now)
+        assertNotNull(best)
+        assertEquals("srv_b", best!!.configTag)
+    }
 }

@@ -21,6 +21,8 @@ import com.v2fin.app.core.SingBoxConfigGenerator
 import com.v2fin.app.core.SmartProbeManager
 import com.v2fin.app.data.AppRepository
 import com.v2fin.app.data.TelemetryRepository
+import com.v2fin.app.data.local.SmartV2RayDatabase
+import com.v2fin.app.data.local.VpnSessionEntity
 import com.v2fin.app.data.repository.DiagCategory
 import com.v2fin.app.data.repository.DiagLevel
 import com.v2fin.app.data.repository.DiagnosticLogRepository
@@ -34,6 +36,7 @@ import com.v2fin.app.model.AppSettings
 import com.v2fin.app.model.NetworkContext
 import com.v2fin.app.model.NetworkType
 import com.v2fin.app.model.ProxyConfig
+import com.v2fin.app.model.VpnConnectionState
 import com.v2fin.app.model.VpnStatus
 import com.v2fin.app.notification.SmartAlertType
 import com.v2fin.app.notification.SmartNotificationManager
@@ -101,6 +104,8 @@ class SmartVpnService : VpnService() {
     private var currentNetworkContext: NetworkContext = NetworkContext()
     @Volatile
     private var activeXhttpPortMap: Map<String, Int> = emptyMap()
+    @Volatile
+    private var currentSessionId: Long = 0L
 
     private lateinit var probeManager: SmartProbeManager
 
@@ -177,13 +182,19 @@ class SmartVpnService : VpnService() {
                     }
                     activeTag = newConfig.tag
                     activeServerSinceMs = System.currentTimeMillis()
+                    val connState = if (metrics.ttfbMs > 2500L) VpnConnectionState.DEGRADED else VpnConnectionState.CONNECTED
                     _status.update {
                         it.copy(
+                            connectionState = connState,
+                            isConnected = true,
+                            isConnecting = false,
                             activeTag = newConfig.tag,
                             activeName = newConfig.name,
                             activeMetrics = metrics,
                             manualOverrideActive = manualOverrideActive,
                             activeServerSinceMs = activeServerSinceMs,
+                            lastUpdatedEpochMs = System.currentTimeMillis(),
+                            errorReason = "",
                             statusMessage = "متصل به ${newConfig.name}"
                         )
                     }
@@ -275,19 +286,21 @@ class SmartVpnService : VpnService() {
         manualOverrideActive = false
         _status.update {
             it.copy(
+                connectionState = VpnConnectionState.CONNECTING,
                 isConnecting = true,
                 isConnected = false,
                 manualOverrideActive = false,
-                statusMessage = "در حال آماده‌سازی هسته sing-box..."
+                errorReason = "",
+                statusMessage = "در حال بررسی شبکه و آماده‌سازی هسته..."
             )
         }
         appendLog("شروع اتصال با ${loadedConfigs.size} کانفیگ...", DiagLevel.INFO, DiagCategory.VPN)
-        startForegroundSafe("در حال اتصال...", "آماده‌سازی sing-box و قوانین ایران")
+        startForegroundSafe("در حال اتصال...", "بررسی اتصال اینترنت و آماده‌سازی sing-box")
 
         startJob?.cancel()
         startJob = serviceScope.launch {
             try {
-                // Capture current network context BEFORE VPN tunnel starts (safe for opt-in Wi-Fi ISP lookup)
+                // Capture current network context BEFORE VPN tunnel starts
                 currentNetworkContext = networkContextProvider.getCurrentContext(
                     optInPublicIpLookup = settings.optInPublicIpIspLookup,
                     isVpnActive = false
@@ -297,6 +310,18 @@ class SmartVpnService : VpnService() {
                         currentNetworkLabel = currentNetworkContext.networkType.label,
                         currentOperatorLabel = currentNetworkContext.displayLabel()
                     )
+                }
+
+                // STRICT GUARD: NEVER report CONNECTED if device has no network or Wi-Fi has no internet!
+                if (currentNetworkContext.networkType == NetworkType.OFFLINE ||
+                    !isUnderlyingNetworkOnline(requireValidated = true)
+                ) {
+                    val reason = if (currentNetworkContext.networkType == NetworkType.WIFI) {
+                        "اتصال وای‌فای برقرار است اما دسترسی به اینترنت وجود ندارد."
+                    } else {
+                        "دستگاه به اینترنت متصل نیست."
+                    }
+                    throw IllegalStateException(reason)
                 }
 
                 // 1. Copy Iran .srs rules from assets to filesDir
@@ -451,32 +476,75 @@ class SmartVpnService : VpnService() {
                     tproxyConfig.absolutePath,
                     tunInterface!!.fd
                 )
-                if (!started) {
+                if (!started || !TProxyService.TProxyIsRunning()) {
                     throw IllegalStateException("راه‌اندازی tun2socks ناموفق بود.")
                 }
 
                 _status.update {
                     it.copy(
+                        connectionState = VpnConnectionState.CONNECTING,
+                        statusMessage = "در حال راستی‌آزمایی ترافیک واقعی از مسیر تونل..."
+                    )
+                }
+
+                // MANDATORY REAL-TRAFFIC VERIFICATION BEFORE MARKING CONNECTED
+                val verified = probeManager.verifyTunnelConnectivity(
+                    configs = availableConfigs,
+                    preferredTag = activeTag
+                ) ?: throw IllegalStateException(
+                    "تونل ایجاد شد اما هیچ سروری ترافیک واقعی عبور نداد (اتصال ناموفق)."
+                )
+
+                val (verifiedConfig, initialDelayMs) = verified
+                if (verifiedConfig.tag != activeTag) {
+                    ClashApiClient.selectProxy(SingBoxConfigGenerator.AUTO_SELECTOR_TAG, verifiedConfig.tag)
+                    activeTag = verifiedConfig.tag
+                    activeServerSinceMs = System.currentTimeMillis()
+                }
+                val initialState = if (initialDelayMs > 2500L) VpnConnectionState.DEGRADED else VpnConnectionState.CONNECTED
+
+                // Record verified VPN session in Room v2 table
+                currentSessionId = runCatching {
+                    SmartV2RayDatabase.getInstance(applicationContext).vpnSessionDao().insert(
+                        VpnSessionEntity(
+                            configTag = verifiedConfig.tag,
+                            configName = verifiedConfig.name,
+                            protocol = verifiedConfig.protocol,
+                            server = verifiedConfig.server,
+                            port = verifiedConfig.port,
+                            startedAtMs = activeServerSinceMs,
+                            avgDelayMs = initialDelayMs,
+                            finalState = initialState.name,
+                            networkLabel = currentNetworkContext.displayLabel()
+                        )
+                    )
+                }.getOrDefault(0L)
+
+                _status.update {
+                    it.copy(
+                        connectionState = initialState,
                         isConnecting = false,
                         isConnected = true,
-                        activeTag = activeTag,
-                        activeName = initialConfig.name,
+                        activeTag = verifiedConfig.tag,
+                        activeName = verifiedConfig.name,
                         activeServerSinceMs = activeServerSinceMs,
+                        lastUpdatedEpochMs = System.currentTimeMillis(),
                         rxBytesPerSec = 0L,
                         txBytesPerSec = 0L,
                         sessionRxBytes = 0L,
                         sessionTxBytes = 0L,
-                        statusMessage = "متصل به ${initialConfig.name}؛ بررسی هوشمند سرورها..."
+                        errorReason = "",
+                        statusMessage = "متصل به ${verifiedConfig.name} (${initialDelayMs}ms)"
                     )
                 }
                 appendLog(
-                    "تونل ثابت برقرار شد روی ${currentNetworkContext.displayLabel()} (${resolvedBypassPackages.size} اپ ایرانی بایپس).",
+                    "اتصال واقعی تایید شد روی ${currentNetworkContext.displayLabel()} — ${verifiedConfig.name} (${initialDelayMs}ms، ${resolvedBypassPackages.size} اپ بایپس).",
                     DiagLevel.INFO,
                     DiagCategory.VPN
                 )
-                updateNotification("متصل: ${initialConfig.name}", "در حال تست سرعت واقعی کانفیگ‌ها...")
+                updateNotification("متصل: ${verifiedConfig.name}", "تأخیر واقعی: ${initialDelayMs}ms")
 
-                // 5. Start live traffic stats loop, network handover monitor, periodic probe loop, and 20s health watchdog
+                // 5. Start live traffic stats loop, network handover monitor, periodic probe loop, and health watchdog
                 startTrafficStatsLoop()
                 startNetworkHandoverMonitor()
                 startPeriodicProbeLoop()
@@ -484,8 +552,13 @@ class SmartVpnService : VpnService() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                appendLog("خطا در شروع VPN: ${LogRedactor.redact(e.message ?: "خطای ناشناخته")}", DiagLevel.ERROR, DiagCategory.VPN)
-                stopTunnel(stopServiceSelf = true)
+                val errMsg = LogRedactor.redact(e.message ?: "خطای ناشناخته")
+                appendLog("اتصال ناموفق: $errMsg", DiagLevel.ERROR, DiagCategory.VPN)
+                stopTunnel(
+                    stopServiceSelf = true,
+                    terminalState = VpnConnectionState.CONNECTION_FAILED,
+                    reason = errMsg
+                )
             }
         }
     }
@@ -502,9 +575,34 @@ class SmartVpnService : VpnService() {
                     currentOperatorLabel = newCtx.displayLabel()
                 )
             }
-            if (_status.value.isConnected) {
-                appendLog("تغییر شبکه تشخیص داده شد (${newCtx.displayLabel()})؛ بررسی مجدد سرورها...", DiagLevel.INFO, DiagCategory.NETWORK)
+            if (newCtx.networkType == NetworkType.OFFLINE || !newCtx.isValidated) {
+                if (_status.value.isConnected || _status.value.connectionState == VpnConnectionState.DEGRADED) {
+                    _status.update {
+                        it.copy(
+                            connectionState = VpnConnectionState.CONNECTION_LOST,
+                            isConnected = false,
+                            errorReason = "ارتباط اینترنت دستگاه قطع شد",
+                            statusMessage = "ارتباط از دست رفت — در انتظار بازگشت اینترنت..."
+                        )
+                    }
+                    updateNotification("ارتباط از دست رفت", "اینترنت دستگاه قطع شده است")
+                }
+            } else if (_status.value.connectionState == VpnConnectionState.CONNECTION_LOST || _status.value.isConnected) {
+                appendLog("تغییر/بازگشت شبکه تشخیص داده شد (${newCtx.displayLabel()})؛ بررسی مجدد تونل...", DiagLevel.INFO, DiagCategory.NETWORK)
                 serviceScope.launch {
+                    val delayMs = probeManager.measureActiveServerDelayMs(activeTag)
+                    if (delayMs > 0L && tunInterface != null && !isStopped) {
+                        val st = if (delayMs > 2500L) VpnConnectionState.DEGRADED else VpnConnectionState.CONNECTED
+                        _status.update {
+                            it.copy(
+                                connectionState = st,
+                                isConnected = true,
+                                errorReason = "",
+                                lastUpdatedEpochMs = System.currentTimeMillis(),
+                                statusMessage = "متصل (${delayMs}ms)"
+                            )
+                        }
+                    }
                     runCoordinatedProbe(
                         priority = ProbePriority.ACTIVE_HEALTH_CHECK,
                         source = ProbeSource.WATCHDOG,
@@ -615,19 +713,29 @@ class SmartVpnService : VpnService() {
         return resolved
     }
 
-    private fun isUnderlyingNetworkOnline(): Boolean {
+    private fun isUnderlyingNetworkOnline(requireValidated: Boolean = true): Boolean {
         return try {
             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
                 ?: return currentNetworkContext.networkType != NetworkType.OFFLINE
-            val hasNonVpnInternet = cm.allNetworks.any { net ->
-                val caps = cm.getNetworkCapabilities(net) ?: return@any false
-                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                    !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            val nonVpnCaps = cm.allNetworks.mapNotNull { net ->
+                val caps = cm.getNetworkCapabilities(net) ?: return@mapNotNull null
+                if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return@mapNotNull null
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return@mapNotNull null
+                caps
             }
-            if (hasNonVpnInternet) return true
+            if (nonVpnCaps.isNotEmpty()) {
+                return if (requireValidated) {
+                    nonVpnCaps.any { it.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) }
+                } else {
+                    true
+                }
+            }
             val activeCaps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
-            if (activeCaps != null && activeCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
-                return true
+            if (activeCaps != null &&
+                activeCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                !activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            ) {
+                return if (requireValidated) activeCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) else true
             }
             false
         } catch (_: Exception) {
@@ -662,21 +770,83 @@ class SmartVpnService : VpnService() {
         watchdogJob?.cancel()
         watchdogJob = serviceScope.launch {
             delay(25_000L)
-            while (isActive && _status.value.isConnected) {
+            while (isActive && !isStopped) {
                 delay(20_000L)
-                if (!_status.value.isConnected || orchestrator.isProbeRunning() || activeTag.isBlank()) {
+                if (isStopped || orchestrator.isProbeRunning() || activeTag.isBlank()) {
                     continue
                 }
-                val okFirst = probeManager.isActiveServerHealthy(activeTag)
-                if (!okFirst && _status.value.isConnected && !orchestrator.isProbeRunning()) {
+                if (!isUnderlyingNetworkOnline(requireValidated = true)) {
+                    if (_status.value.connectionState != VpnConnectionState.CONNECTION_LOST) {
+                        _status.update {
+                            it.copy(
+                                connectionState = VpnConnectionState.CONNECTION_LOST,
+                                isConnected = false,
+                                errorReason = "دسترسی اینترنت دستگاه قطع است",
+                                statusMessage = "ارتباط از دست رفت (اینترنت قطع)"
+                            )
+                        }
+                    }
+                    continue
+                }
+                val delayFirst = probeManager.measureActiveServerDelayMs(activeTag)
+                if (delayFirst <= 0L && !orchestrator.isProbeRunning()) {
+                    _status.update {
+                        it.copy(
+                            connectionState = VpnConnectionState.DEGRADED,
+                            statusMessage = "کیفیت اتصال کاهش یافت؛ در حال بررسی سرور جایگزین..."
+                        )
+                    }
                     delay(3_000L)
-                    val okSecond = probeManager.isActiveServerHealthy(activeTag)
-                    if (!okSecond && _status.value.isConnected) {
-                        appendLog("نگهبان سلامت: قطعی سرور فعال تشخیص داده شد؛ شروع بازیابی اضطراری...", DiagLevel.WARN, DiagCategory.PROBE)
-                        runCoordinatedProbe(
-                            priority = ProbePriority.EMERGENCY_FAILOVER,
-                            source = ProbeSource.EMERGENCY,
-                            force = true
+                    val delaySecond = probeManager.measureActiveServerDelayMs(activeTag)
+                    if (delaySecond <= 0L && !isStopped) {
+                        appendLog("نگهبان سلامت: قطعی مسیر فعال تشخیص داده شد؛ بازیابی اضطراری...", DiagLevel.WARN, DiagCategory.PROBE)
+                        val recovered = probeManager.verifyTunnelConnectivity(
+                            configs = loadedConfigs.filterNot { it.tag == activeTag }.ifEmpty { loadedConfigs },
+                            preferredTag = activeTag
+                        )
+                        if (recovered != null) {
+                            val (newCfg, newDelay) = recovered
+                            if (ClashApiClient.selectProxy(SingBoxConfigGenerator.AUTO_SELECTOR_TAG, newCfg.tag)) {
+                                activeTag = newCfg.tag
+                                activeServerSinceMs = System.currentTimeMillis()
+                                _status.update {
+                                    it.copy(
+                                        connectionState = if (newDelay > 2500L) VpnConnectionState.DEGRADED else VpnConnectionState.CONNECTED,
+                                        isConnected = true,
+                                        activeTag = newCfg.tag,
+                                        activeName = newCfg.name,
+                                        activeServerSinceMs = activeServerSinceMs,
+                                        errorReason = "",
+                                        statusMessage = "متصل (بازیابی‌شده: ${newCfg.name} · ${newDelay}ms)"
+                                    )
+                                }
+                            }
+                        } else {
+                            _status.update {
+                                it.copy(
+                                    connectionState = VpnConnectionState.CONNECTION_LOST,
+                                    isConnected = false,
+                                    errorReason = "تونل فعال است اما هیچ سروری پاسخ نمی‌دهد",
+                                    statusMessage = "ارتباط تونل قطع شده است"
+                                )
+                            }
+                        }
+                    }
+                } else if (delayFirst > 2500L) {
+                    _status.update {
+                        it.copy(
+                            connectionState = VpnConnectionState.DEGRADED,
+                            isConnected = true,
+                            statusMessage = "اتصال کند (${delayFirst}ms)"
+                        )
+                    }
+                } else if (delayFirst > 0L && _status.value.connectionState != VpnConnectionState.CONNECTED) {
+                    _status.update {
+                        it.copy(
+                            connectionState = VpnConnectionState.CONNECTED,
+                            isConnected = true,
+                            errorReason = "",
+                            statusMessage = "متصل به ${_status.value.activeName} (${delayFirst}ms)"
                         )
                     }
                 }
@@ -757,8 +927,21 @@ class SmartVpnService : VpnService() {
         }
     }
 
-    private fun stopTunnel(stopServiceSelf: Boolean) {
+    private fun stopTunnel(
+        stopServiceSelf: Boolean,
+        terminalState: VpnConnectionState = VpnConnectionState.DISCONNECTED,
+        reason: String = ""
+    ) {
         if (isStopped && !_status.value.isConnected && !_status.value.isConnecting) {
+            if (terminalState != VpnConnectionState.DISCONNECTED || reason.isNotBlank()) {
+                _status.update {
+                    it.copy(
+                        connectionState = terminalState,
+                        errorReason = reason,
+                        statusMessage = reason.ifBlank { "اتصال قطع شد" }
+                    )
+                }
+            }
             if (stopServiceSelf) {
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -766,6 +949,26 @@ class SmartVpnService : VpnService() {
             return
         }
         isStopped = true
+
+        val sid = currentSessionId
+        currentSessionId = 0L
+        if (sid > 0L) {
+            val rxFinal = _status.value.sessionRxBytes
+            val txFinal = _status.value.sessionTxBytes
+            val delayFinal = _status.value.activeMetrics?.ttfbMs ?: 0L
+            serviceScope.launch {
+                runCatching {
+                    SmartV2RayDatabase.getInstance(applicationContext).vpnSessionDao().finishSession(
+                        id = sid,
+                        endedAtMs = System.currentTimeMillis(),
+                        rxBytes = rxFinal,
+                        txBytes = txFinal,
+                        avgDelayMs = delayFinal,
+                        finalState = terminalState.name
+                    )
+                }
+            }
+        }
 
         networkChangeMonitor.stop()
         startJob?.cancel()
@@ -798,11 +1001,12 @@ class SmartVpnService : VpnService() {
 
         _status.update {
             it.copy(
+                connectionState = terminalState,
                 isConnected = false,
                 isConnecting = false,
                 isProbing = false,
                 activeTag = "",
-                activeName = "متصل نیست",
+                activeName = if (terminalState == VpnConnectionState.CONNECTION_FAILED) "اتصال ناموفق" else "متصل نیست",
                 manualOverrideActive = false,
                 activeServerSinceMs = 0L,
                 probeStageMessage = "",
@@ -810,7 +1014,8 @@ class SmartVpnService : VpnService() {
                 txBytesPerSec = 0L,
                 sessionRxBytes = 0L,
                 sessionTxBytes = 0L,
-                statusMessage = "اتصال قطع شد"
+                errorReason = reason,
+                statusMessage = reason.ifBlank { "اتصال قطع شد" }
             )
         }
         appendLog("سرویس VPN متوقف شد.", DiagLevel.INFO, DiagCategory.VPN)

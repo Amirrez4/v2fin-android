@@ -5,10 +5,41 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 object DatabaseMigrations {
+    val MIGRATION_1_2 = object : Migration(1, 2) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `vpn_sessions` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `configTag` TEXT NOT NULL,
+                    `configName` TEXT NOT NULL,
+                    `protocol` TEXT NOT NULL,
+                    `server` TEXT NOT NULL,
+                    `port` INTEGER NOT NULL,
+                    `startedAtMs` INTEGER NOT NULL,
+                    `endedAtMs` INTEGER NOT NULL,
+                    `rxBytes` INTEGER NOT NULL,
+                    `txBytes` INTEGER NOT NULL,
+                    `avgDelayMs` INTEGER NOT NULL,
+                    `finalState` TEXT NOT NULL,
+                    `networkLabel` TEXT NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_vpn_sessions_startedAtMs` ON `vpn_sessions` (`startedAtMs`)"
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_vpn_sessions_configTag_startedAtMs` ON `vpn_sessions` (`configTag`, `startedAtMs`)"
+            )
+        }
+    }
+
     // Explicit migration registry — NEVER use fallbackToDestructiveMigration().
-    val ALL: Array<Migration> = emptyArray()
+    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2)
 }
 
 @Database(
@@ -17,9 +48,10 @@ object DatabaseMigrations {
         NetworkContextEntity::class,
         ConfigMetadataEntity::class,
         DiagnosticLogEntity::class,
-        NetworkProfileEntity::class
+        NetworkProfileEntity::class,
+        VpnSessionEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = true
 )
 abstract class SmartV2RayDatabase : RoomDatabase() {
@@ -28,6 +60,7 @@ abstract class SmartV2RayDatabase : RoomDatabase() {
     abstract fun configMetadataDao(): ConfigMetadataDao
     abstract fun diagnosticLogDao(): DiagnosticLogDao
     abstract fun networkProfileDao(): NetworkProfileDao
+    abstract fun vpnSessionDao(): VpnSessionDao
 
     companion object {
         private const val DB_NAME = "smartv2ray_telemetry.db"

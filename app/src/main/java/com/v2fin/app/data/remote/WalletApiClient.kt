@@ -97,8 +97,12 @@ data class UsageResponseDto(
     @SerializedName("total_bytes") val totalBytes: Long = 0L,
     @SerializedName("used_bytes") val usedBytes: Long = 0L,
     @SerializedName("limit_bytes") val limitBytes: Long = 0L,
+    @SerializedName("remaining_bytes") val remainingBytes: Long = 0L,
+    @SerializedName("used_percent") val usedPercent: Double = 0.0,
     @SerializedName("is_unlimited") val isUnlimited: Boolean = false,
     @SerializedName("expiry_epoch_ms") val expiryEpochMs: Long = 0L,
+    @SerializedName("days_remaining") val daysRemaining: Int = 0,
+    @SerializedName("last_updated_epoch_ms") val lastUpdatedEpochMs: Long = 0L,
     @SerializedName("days") val days: List<DailyUsageDto> = emptyList(),
 )
 

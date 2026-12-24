@@ -21,9 +21,14 @@ data class IspInfo(
  * 3. Only performs optional public-IP ASN lookup when BOTH:
  *    - `optInPublicIpLookup == true`, AND
  *    - `isVpnActive == false` (refuses lookup while VPN is connected so VPN exit IP is never misattributed).
+ * 4. Supports multi-provider fallback (`ipwho.is`, `ipapi.co`, `api.ip.sb`).
  */
 class IspDetector(
-    private val lookupEndpointUrl: String = "https://ipwho.is/",
+    private val lookupEndpoints: List<String> = listOf(
+        "https://ipwho.is/",
+        "https://ipapi.co/json/",
+        "https://api.ip.sb/geoip"
+    ),
     private val cacheTtlMs: Long = 15 * 60_000L,
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(3, TimeUnit.SECONDS)
@@ -31,6 +36,17 @@ class IspDetector(
         .callTimeout(4, TimeUnit.SECONDS)
         .build()
 ) {
+    // Secondary constructor kept backwards compatible for unit tests passing single endpoint
+    constructor(
+        lookupEndpointUrl: String,
+        cacheTtlMs: Long = 15 * 60_000L,
+        httpClient: OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(3, TimeUnit.SECONDS)
+            .callTimeout(4, TimeUnit.SECONDS)
+            .build()
+    ) : this(listOf(lookupEndpointUrl), cacheTtlMs, httpClient)
+
     @Volatile
     private var cachedIsp: IspInfo? = null
     @Volatile
@@ -45,9 +61,9 @@ class IspDetector(
         userAssignedLabel: String?,
         optInPublicIpLookup: Boolean,
         isVpnActive: Boolean,
+        isNetworkValidated: Boolean = true,
         nowMs: Long = System.currentTimeMillis()
     ): IspInfo {
-        // 1. User-assigned Wi-Fi profile label always wins
         if (!userAssignedLabel.isNullOrBlank()) {
             return IspInfo(
                 ispName = userAssignedLabel.trim(),
@@ -56,33 +72,39 @@ class IspDetector(
             )
         }
 
-        // 2. Refuse public-IP lookup unless explicitly opted-in AND VPN is OFF
-        if (!optInPublicIpLookup || isVpnActive) {
+        // Refuse lookup if disabled, VPN is ON (avoid misidentifying VPN exit), or Wi-Fi has no internet
+        if (!optInPublicIpLookup || isVpnActive || !isNetworkValidated) {
             return IspInfo(source = IspSource.NONE)
         }
 
-        // 3. Return valid cached result if fresh
         val cached = cachedIsp
         if (cached != null && (nowMs - cachedAtMs) in 0L..cacheTtlMs) {
             return cached
         }
 
-        // 4. Perform privacy-safe ASN/ISP lookup (never stores raw IP)
+        for (endpoint in lookupEndpoints) {
+            val result = tryFetchFromEndpoint(endpoint)
+            if (result.ispName.isNotBlank()) {
+                cachedIsp = result
+                cachedAtMs = nowMs
+                return result
+            }
+        }
+        return IspInfo(source = IspSource.NONE)
+    }
+
+    private fun tryFetchFromEndpoint(url: String): IspInfo {
         return try {
             val req = Request.Builder()
-                .url(lookupEndpointUrl)
+                .url(url)
                 .header("Accept", "application/json")
+                .header("User-Agent", "V2Fin-Android/2.2")
                 .get()
                 .build()
             httpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return IspInfo(source = IspSource.NONE)
                 val body = resp.body?.string() ?: return IspInfo(source = IspSource.NONE)
-                val parsed = parseIspJson(body)
-                if (parsed.ispName.isNotBlank()) {
-                    cachedIsp = parsed
-                    cachedAtMs = nowMs
-                }
-                parsed
+                parseIspJson(body)
             }
         } catch (_: Exception) {
             IspInfo(source = IspSource.NONE)
@@ -93,13 +115,25 @@ class IspDetector(
         fun parseIspJson(json: String): IspInfo {
             return try {
                 val root = JsonParser.parseString(json).asJsonObject
-                val conn = root.getAsJsonObject("connection")
-                val isp = conn?.get("isp")?.asString?.trim()
-                    ?: conn?.get("org")?.asString?.trim()
-                    ?: root.get("org")?.asString?.trim()
+                val conn = if (root.has("connection") && root.get("connection").isJsonObject) {
+                    root.getAsJsonObject("connection")
+                } else null
+
+                val isp = conn?.get("isp")?.takeIf { !it.isJsonNull }?.asString?.trim()
+                    ?: conn?.get("org")?.takeIf { !it.isJsonNull }?.asString?.trim()
+                    ?: root.get("isp")?.takeIf { !it.isJsonNull }?.asString?.trim()
+                    ?: root.get("organization")?.takeIf { !it.isJsonNull }?.asString?.trim()
+                    ?: root.get("org")?.takeIf { !it.isJsonNull }?.asString?.trim()
+                    ?: root.get("asn_organization")?.takeIf { !it.isJsonNull }?.asString?.trim()
                     ?: ""
-                val asn = conn?.get("asn")?.asString?.trim()?.let { if (it.startsWith("AS")) it else "AS$it" }
+
+                val rawAsn = conn?.get("asn")?.takeIf { !it.isJsonNull }?.asString?.trim()
+                    ?: root.get("asn")?.takeIf { !it.isJsonNull }?.asString?.trim()
                     ?: ""
+                val asn = if (rawAsn.isNotBlank()) {
+                    if (rawAsn.startsWith("AS", ignoreCase = true)) rawAsn.uppercase() else "AS$rawAsn"
+                } else ""
+
                 if (isp.isBlank()) {
                     IspInfo(source = IspSource.NONE)
                 } else {

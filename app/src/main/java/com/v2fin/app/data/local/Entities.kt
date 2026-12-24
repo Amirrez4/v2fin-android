@@ -103,3 +103,26 @@ data class NetworkProfileEntity(
     val createdAtMs: Long = 0L,
     val updatedAtMs: Long = 0L
 )
+
+@Entity(
+    tableName = "vpn_sessions",
+    indices = [
+        Index(value = ["startedAtMs"]),
+        Index(value = ["configTag", "startedAtMs"])
+    ]
+)
+data class VpnSessionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val configTag: String,
+    val configName: String,
+    val protocol: String,
+    val server: String,
+    val port: Int,
+    val startedAtMs: Long,
+    val endedAtMs: Long = 0L,
+    val rxBytes: Long = 0L,
+    val txBytes: Long = 0L,
+    val avgDelayMs: Long = 0L,
+    val finalState: String = "CONNECTED",
+    val networkLabel: String = ""
+)

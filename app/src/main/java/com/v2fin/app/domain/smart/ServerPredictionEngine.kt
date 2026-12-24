@@ -49,6 +49,7 @@ class ServerPredictionEngine(
         val currentNetLabel = currentContext.networkType.label
         val currentOp = currentContext.operatorNormalized
         val currentIsp = currentContext.ispName
+        val currentAsn = currentContext.ispAsn
 
         data class Acc(
             var weightedScore: Double = 0.0,
@@ -57,7 +58,8 @@ class ServerPredictionEngine(
             var mbpsWeight: Double = 0.0,
             var totalSamples: Int = 0,
             var aliveSamples: Int = 0,
-            var exactContextMatches: Int = 0
+            var exactContextMatches: Int = 0,
+            var ispMatches: Int = 0
         )
 
         val accMap = mutableMapOf<String, Acc>()
@@ -70,6 +72,7 @@ class ServerPredictionEngine(
             var weight = exp(-ageHours / halfLifeHours)
 
             var exactContext = false
+            var matchedIsp = false
             if (s.networkType.equals(currentNetLabel, ignoreCase = true)) {
                 weight *= 1.5
                 if (currentOp.isNotBlank() && currentOp != "Unknown" &&
@@ -77,9 +80,15 @@ class ServerPredictionEngine(
                 ) {
                     weight *= 1.6
                     exactContext = true
+                }
+                if (currentAsn.isNotBlank() && s.ispAsn.equals(currentAsn, ignoreCase = true)) {
+                    weight *= 1.65
+                    exactContext = true
+                    matchedIsp = true
                 } else if (currentIsp.isNotBlank() && s.ispName.equals(currentIsp, ignoreCase = true)) {
                     weight *= 1.5
                     exactContext = true
+                    matchedIsp = true
                 }
             }
 
@@ -94,6 +103,7 @@ class ServerPredictionEngine(
             val acc = accMap.getOrPut(s.configTag) { Acc() }
             acc.totalSamples++
             if (exactContext) acc.exactContextMatches++
+            if (matchedIsp) acc.ispMatches++
             val effectiveScore = if (s.alive) s.score else 0.0
             acc.weightedScore += effectiveScore * weight
             acc.totalWeight += weight
@@ -109,7 +119,12 @@ class ServerPredictionEngine(
         val ranked = accMap.entries.mapNotNull { (tag, acc) ->
             val cfg = configByTag[tag] ?: return@mapNotNull null
             if (acc.totalWeight <= 0.0) return@mapNotNull null
-            val predScore = (acc.weightedScore / acc.totalWeight).coerceIn(0.0, 1.0)
+            val ispAffinityBoost = if (acc.ispMatches > 0 && acc.aliveSamples > 0) {
+                0.12 * (acc.aliveSamples.toDouble() / acc.totalSamples.toDouble())
+            } else {
+                0.0
+            }
+            val predScore = ((acc.weightedScore / acc.totalWeight) + ispAffinityBoost).coerceIn(0.0, 1.0)
             val expMbps = if (acc.mbpsWeight > 0.0) acc.weightedMbps / acc.mbpsWeight else 0.0
             val successPct = ((acc.aliveSamples * 100.0) / acc.totalSamples).toInt()
             val sampleConfidence = min(acc.totalSamples / 8.0, 1.0)

@@ -190,4 +190,38 @@ class ConfigParserAndGeneratorTest {
         assertTrue(fallbackOutbounds.none { it.asJsonObject.get("tag").asString == xhttpTag })
         assertTrue(fallbackOutbounds.any { it.asJsonObject.get("tag").asString == hy2Tag })
     }
+
+    @Test
+    fun ownDomainIsNotBypassedToDirectWhileEdgeDomainUsesDirectRoute() {
+        val configs = ConfigParser.parseBulkText(
+            "vless://550e8400-e29b-41d4-a716-446655440000@188.114.99.224:2053?security=tls&type=ws&path=%2Fws&sni=edge.tarazyar.top&host=edge.tarazyar.top#CF-WS"
+        )
+        val tempRulesDir = File(System.getProperty("java.io.tmpdir"), "smartv2ray_test_rules3").apply { mkdirs() }
+        val json = SingBoxConfigGenerator.generateConfigJson(
+            configs = configs,
+            initialTag = configs.first().tag,
+            rulesDir = tempRulesDir,
+            iranGeoBypassEnabled = true,
+            forceDisableRuleSets = true
+        )
+        val root = JsonParser.parseString(json).asJsonObject
+        val routeRules = root.getAsJsonObject("route").getAsJsonArray("rules")
+        val directSuffixes = routeRules
+            .map { it.asJsonObject }
+            .filter { it.get("outbound")?.asString == "direct" && it.has("domain_suffix") }
+            .flatMap { it.getAsJsonArray("domain_suffix").map { el -> el.asString } }
+
+        assertTrue(directSuffixes.contains("edge.tarazyar.top"))
+        assertFalse(directSuffixes.contains("tarazyar.top"))
+        assertFalse(directSuffixes.contains("www.tarazyar.top"))
+
+        val dnsRules = root.getAsJsonObject("dns").getAsJsonArray("rules")
+        val directDnsSuffixes = dnsRules
+            .map { it.asJsonObject }
+            .filter { it.get("server")?.asString == "dns-direct" && it.has("domain_suffix") }
+            .flatMap { it.getAsJsonArray("domain_suffix").map { el -> el.asString } }
+
+        assertTrue(directDnsSuffixes.contains("edge.tarazyar.top"))
+        assertFalse(directDnsSuffixes.contains("tarazyar.top"))
+    }
 }

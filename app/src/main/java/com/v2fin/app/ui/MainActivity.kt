@@ -166,6 +166,13 @@ class MainActivity : ComponentActivity() {
                         },
                         onConnectClick = { requestVpnAndStart() },
                         onDisconnectClick = { stopVpnService() },
+                        onSelectProxy = { tag ->
+                            val intent = Intent(this@MainActivity, SmartVpnService::class.java).apply {
+                                action = SmartVpnService.ACTION_SELECT_PROXY
+                                putExtra(SmartVpnService.EXTRA_PROXY_TAG, tag)
+                            }
+                            startService(intent)
+                        },
                         onSyncNowClick = {
                             lifecycleScope.launch {
                                 authRepository.syncIfNeeded(force = true)

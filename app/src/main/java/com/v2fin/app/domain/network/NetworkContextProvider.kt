@@ -119,7 +119,8 @@ class NetworkContextProvider(
                 val isp = ispDetector.resolveWifiIsp(
                     userAssignedLabel = userProfile?.userAssignedIsp?.ifBlank { userProfile.displayLabel },
                     optInPublicIpLookup = optInPublicIpLookup,
-                    isVpnActive = vpnActiveDetected
+                    isVpnActive = vpnActiveDetected,
+                    isNetworkValidated = isValidated
                 )
                 NetworkContext(
                     networkType = netType,

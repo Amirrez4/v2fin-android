@@ -212,7 +212,7 @@ object SingBoxConfigGenerator {
 
         val dnsRules = mutableListOf<Map<String, Any>>(
             mapOf("outbound" to "any", "server" to "dns-direct"),
-            mapOf("domain_suffix" to listOf("tarazyar.top"), "server" to "dns-direct")
+            mapOf("domain_suffix" to listOf("edge.tarazyar.top"), "server" to "dns-direct")
         )
         if (iranGeoBypassEnabled) {
             dnsRules.add(mapOf("domain_suffix" to listOf(".ir"), "server" to "dns-direct"))
@@ -221,12 +221,14 @@ object SingBoxConfigGenerator {
             }
         }
 
+        // NOTE: tarazyar.top & www.tarazyar.top are intentionally NOT bypassed to direct,
+        // so when VPN is connected, API sync & portal traffic route safely through the tunnel.
         val routeRules = mutableListOf<Map<String, Any>>(
             mapOf("action" to "sniff"),
             mapOf("protocol" to "dns", "action" to "hijack-dns"),
             mapOf("inbound" to listOf("probe-in"), "outbound" to PROBE_SELECTOR_TAG),
             mapOf("ip_is_private" to true, "outbound" to "direct"),
-            mapOf("domain_suffix" to listOf("tarazyar.top"), "outbound" to "direct")
+            mapOf("domain_suffix" to listOf("edge.tarazyar.top"), "outbound" to "direct")
         )
 
         if (iranGeoBypassEnabled) {
