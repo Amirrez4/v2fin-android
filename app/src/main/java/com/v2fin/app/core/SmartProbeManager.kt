@@ -91,7 +91,10 @@ class SmartProbeManager(
     ): Pair<ProxyConfig, Long>? = withContext(Dispatchers.IO) {
         if (configs.isEmpty() || !isNetworkOnline()) return@withContext null
         val preferred = configs.find { it.tag == preferredTag }
-        val orderedOthers = cdnHealthTracker.prioritizeConfigs(configs.filterNot { it.tag == preferredTag })
+        val others = configs.filterNot { it.tag == preferredTag }
+        val (retiredOthers, activeOthers) = others.partition { isRetiredHttpUpgrade(it) }
+        val orderedOthers = cdnHealthTracker.prioritizeConfigs(activeOthers) +
+            cdnHealthTracker.prioritizeConfigs(retiredOthers)
         val candidates = (listOfNotNull(preferred) + orderedOthers).take(6)
 
         for (cfg in candidates) {
@@ -350,6 +353,13 @@ class SmartProbeManager(
         } catch (e: Exception) {
             onLog("خطا در چرخه تست هوشمند: ${LogRedactor.redact(e.message.orEmpty())}")
         }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun isRetiredHttpUpgrade(cfg: ProxyConfig): Boolean {
+        val transport = cfg.singBoxOutboundJson["transport"] as? Map<String, Any>
+        val type = (transport?.get("type") as? String)?.lowercase().orEmpty()
+        return type == "httpupgrade" || cfg.name.contains("httpupgrade", ignoreCase = true)
     }
 
     private fun recordFailure(tag: String) {

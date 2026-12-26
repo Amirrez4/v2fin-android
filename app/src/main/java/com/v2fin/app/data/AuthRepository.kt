@@ -24,6 +24,13 @@ import kotlinx.coroutines.launch
  * Coordinates client authentication (username/password & Telegram one-tap bot login),
  * secure session persistence via [AppRepository], and automatic config/quota syncing.
  */
+sealed class TrialStatusOutcome {
+    object Pending : TrialStatusOutcome()
+    data class Verified(val messageFa: String) : TrialStatusOutcome()
+    data class SwitchedToExisting(val username: String, val messageFa: String) : TrialStatusOutcome()
+    data class Revoked(val messageFa: String) : TrialStatusOutcome()
+}
+
 class AuthRepository(
     private val appRepository: AppRepository,
     private val apiClient: AuthApiClient = AuthApiClient()
@@ -76,7 +83,8 @@ class AuthRepository(
                 bypassPackages = resp.iranBypassPackages,
                 bypassDomains = resp.iranBypassDomains,
                 cleanCfIps = resp.cleanCfIps,
-                intervalMin = resp.syncIntervalMinutes
+                intervalMin = resp.syncIntervalMinutes,
+                operatorHints = resp.operatorHints
             )
             _authState.value = AuthState.Authenticated(
                 account = bundle.account,
@@ -88,6 +96,50 @@ class AuthRepository(
             throw e
         } catch (e: Exception) {
             val msg = e.message ?: "خطا در ورود به حساب کاربری"
+            _authState.value = AuthState.Error(msg)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun startFreeTrial(deviceId: String): Result<SyncBundle> {
+        if (deviceId.isBlank()) {
+            val msg = "شناسه دستگاه قابل تشخیص نیست."
+            _authState.value = AuthState.Error(msg)
+            return Result.failure(IllegalArgumentException(msg))
+        }
+
+        cancelTelegramPollingOnly()
+        _authState.value = AuthState.Loading
+        _syncFeedback.value = null
+
+        return try {
+            val baseUrl = appRepository.loadSettings().apiBaseUrl
+            val resp = apiClient.startFreeTrial(deviceId, baseUrl)
+            if (resp.isTrial && resp.trialVerifyDeadlineMs > 0L) {
+                appRepository.saveTrialVerification(resp.trialVerifyDeadlineMs, resp.trialBotUrl)
+            } else {
+                appRepository.clearTrialVerification()
+            }
+            val bundle = applyAuthPayload(
+                accessToken = resp.accessToken,
+                accountDto = resp.account,
+                configUris = resp.configs,
+                bypassPackages = resp.iranBypassPackages,
+                bypassDomains = resp.iranBypassDomains,
+                cleanCfIps = resp.cleanCfIps,
+                intervalMin = resp.syncIntervalMinutes,
+                operatorHints = resp.operatorHints
+            )
+            _authState.value = AuthState.Authenticated(
+                account = bundle.account,
+                accessToken = resp.accessToken,
+                lastSyncAtMs = bundle.syncedAtMs
+            )
+            Result.success(bundle)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val msg = e.message ?: "خطا در فعال‌سازی تست رایگان"
             _authState.value = AuthState.Error(msg)
             Result.failure(e)
         }
@@ -178,6 +230,63 @@ class AuthRepository(
         }
     }
 
+    suspend fun checkTrialStatus(): TrialStatusOutcome {
+        val token = (authState.value as? AuthState.Authenticated)?.accessToken
+            ?: appRepository.loadAuthToken()
+            ?: return TrialStatusOutcome.Pending
+        return try {
+            val baseUrl = appRepository.loadSettings().apiBaseUrl
+            val statusResp = apiClient.getTrialStatus(token, baseUrl)
+            when (statusResp.status.lowercase()) {
+                "verified" -> {
+                    appRepository.clearTrialVerification()
+                    TrialStatusOutcome.Verified(
+                        statusResp.messageFa.ifBlank { "حساب تست رایگان شما با موفقیت تایید شد." }
+                    )
+                }
+                "switched_to_existing" -> {
+                    val switched = statusResp.switchedLogin
+                    appRepository.clearTrialVerification()
+                    if (switched != null && switched.accessToken.isNotBlank()) {
+                        val bundle = applyAuthPayload(
+                            accessToken = switched.accessToken,
+                            accountDto = switched.account,
+                            configUris = switched.configs,
+                            bypassPackages = switched.iranBypassPackages,
+                            bypassDomains = switched.iranBypassDomains,
+                            cleanCfIps = switched.cleanCfIps,
+                            intervalMin = switched.syncIntervalMinutes,
+                            operatorHints = switched.operatorHints
+                        )
+                        _authState.value = AuthState.Authenticated(
+                            account = bundle.account,
+                            accessToken = switched.accessToken,
+                            lastSyncAtMs = bundle.syncedAtMs
+                        )
+                        TrialStatusOutcome.SwitchedToExisting(
+                            username = bundle.account.username,
+                            messageFa = statusResp.messageFa.ifBlank {
+                                "اشتراک فعال شما شناسایی شد؛ اکانت تست غیرفعال و به اشتراک اصلی شما متصل شدید."
+                            }
+                        )
+                    } else {
+                        TrialStatusOutcome.Pending
+                    }
+                }
+                "revoked_timeout", "revoked_ineligible" -> {
+                    appRepository.clearAuthSession()
+                    appRepository.saveConfigs(emptyList())
+                    val msg = statusResp.messageFa.ifBlank { "اکانت تست رایگان شما باطل شد." }
+                    _authState.value = AuthState.Error(msg)
+                    TrialStatusOutcome.Revoked(msg)
+                }
+                else -> TrialStatusOutcome.Pending
+            }
+        } catch (_: Exception) {
+            TrialStatusOutcome.Pending
+        }
+    }
+
     fun cancelTelegramLogin() {
         cancelTelegramPollingOnly()
         _authState.value = AuthState.Unauthenticated
@@ -210,7 +319,8 @@ class AuthRepository(
                 bypassPackages = resp.iranBypassPackages,
                 bypassDomains = resp.iranBypassDomains,
                 cleanCfIps = resp.cleanCfIps,
-                intervalMin = resp.syncIntervalMinutes
+                intervalMin = resp.syncIntervalMinutes,
+                operatorHints = resp.operatorHints
             )
             _authState.value = AuthState.Authenticated(
                 account = bundle.account,
@@ -274,7 +384,8 @@ class AuthRepository(
         bypassPackages: List<String>,
         bypassDomains: List<String>,
         cleanCfIps: List<String>,
-        intervalMin: Int
+        intervalMin: Int,
+        operatorHints: Map<String, List<String>> = emptyMap()
     ): SyncBundle {
         val now = System.currentTimeMillis()
         val account = accountDto.toDomain(now)
@@ -286,6 +397,9 @@ class AuthRepository(
         appRepository.saveLastSyncAtMs(now)
         appRepository.saveCleanCfIps(cleanCfIps)
         appRepository.saveBypassDomains(bypassDomains.toSet())
+        if (operatorHints.isNotEmpty()) {
+            appRepository.saveOperatorHints(operatorHints)
+        }
 
         val parsedConfigs = if (configUris.isNotEmpty()) {
             ConfigParser.parseBulkText(configUris.joinToString("\n"))

@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -85,6 +86,8 @@ class MainActivity : ComponentActivity() {
                 notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
+
+        handleAutoConnectIntent(intent)
 
         val uiPrefs = getSharedPreferences("v2fin_ui_prefs", Context.MODE_PRIVATE)
 
@@ -202,6 +205,15 @@ class MainActivity : ComponentActivity() {
                         onCancelTelegramLogin = {
                             authRepository.cancelTelegramLogin()
                         },
+                        onStartFreeTrial = {
+                            val rawAndroidId = Settings.Secure.getString(
+                                contentResolver,
+                                Settings.Secure.ANDROID_ID
+                            ).orEmpty().ifBlank { "fallback-${Build.BOARD}-${Build.MODEL}" }
+                            lifecycleScope.launch {
+                                authRepository.startFreeTrial(rawAndroidId)
+                            }
+                        },
                         onClearError = {
                             authRepository.clearError()
                         }
@@ -221,6 +233,23 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestVpnAndStart() {
+        val prepareIntent = VpnService.prepare(this)
+        if (prepareIntent != null) {
+            vpnPermissionLauncher.launch(prepareIntent)
+        } else {
+            startVpnService()
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleAutoConnectIntent(intent)
+    }
+
+    private fun handleAutoConnectIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(SmartVpnService.EXTRA_AUTO_CONNECT, false) != true) return
+        intent.removeExtra(SmartVpnService.EXTRA_AUTO_CONNECT)
         val prepareIntent = VpnService.prepare(this)
         if (prepareIntent != null) {
             vpnPermissionLauncher.launch(prepareIntent)

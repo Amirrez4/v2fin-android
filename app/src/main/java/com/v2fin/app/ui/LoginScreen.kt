@@ -37,6 +37,7 @@ fun LoginScreen(
     onLoginWithCredentials: (username: String, password: String) -> Unit,
     onStartTelegramLogin: () -> Unit,
     onCancelTelegramLogin: () -> Unit,
+    onStartFreeTrial: () -> Unit = {},
     onClearError: () -> Unit
 ) {
     val context = LocalContext.current
@@ -350,6 +351,38 @@ fun LoginScreen(
                         fontSize = 15.sp
                     )
                 }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                OutlinedButton(
+                    onClick = onStartFreeTrial,
+                    enabled = !isLoading,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = Color(0xFF8EF0C6)
+                    )
+                ) {
+                    Icon(Icons.Default.CardGiftcard, contentDescription = null)
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = "دریافت تست رایگان ۱ روزه (۵۰۰ مگابایت)",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Text(
+                    text = "پس از فعال‌سازی تست، ۵ دقیقه فرصت دارید شماره ایران خود را در ربات تلگرام تایید کنید.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFF9AB8AF),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                )
             }
 
             Spacer(modifier = Modifier.weight(1f, fill = true))

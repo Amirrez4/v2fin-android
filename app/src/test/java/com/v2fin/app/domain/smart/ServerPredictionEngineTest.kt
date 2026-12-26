@@ -115,4 +115,44 @@ class ServerPredictionEngineTest {
         assertNotNull(best)
         assertEquals("srv_b", best!!.configTag)
     }
+
+    @Test
+    fun coldStartRanksPhase2ProtocolsByOperatorHintsAndDeprioritizesHttpUpgrade() {
+        val configs = listOf(
+            ProxyConfig(
+                id = "hu", tag = "hu", name = "VLESS-HTTPUpgrade", protocol = "VLESS",
+                server = "13.140.95.158", port = 3443, rawUri = "",
+                singBoxOutboundJson = mapOf("type" to "vless", "transport" to mapOf("type" to "httpupgrade"))
+            ),
+            ProxyConfig(
+                id = "tr", tag = "tr", name = "Trojan-gRPC", protocol = "Trojan",
+                server = "13.140.95.158", port = 443, rawUri = "", singBoxOutboundJson = mapOf("type" to "trojan")
+            ),
+            ProxyConfig(
+                id = "hy2", tag = "hy2", name = "Hysteria2", protocol = "Hysteria2",
+                server = "13.140.95.158", port = 9443, rawUri = "", singBoxOutboundJson = mapOf("type" to "hysteria2")
+            ),
+            ProxyConfig(
+                id = "xh", tag = "xh", name = "XHTTP", protocol = "VLESS",
+                server = "13.140.95.158", port = 6443, rawUri = "",
+                singBoxOutboundJson = mapOf("type" to "vless", "transport" to mapOf("type" to "xhttp"))
+            ),
+            ProxyConfig(
+                id = "r443", tag = "r443", name = "REALITY-443", protocol = "VLESS",
+                server = "13.140.95.158", port = 443, rawUri = "", singBoxOutboundJson = mapOf("type" to "vless")
+            )
+        )
+
+        val mciCtx = NetworkContext(networkType = NetworkType.CELLULAR, operatorNormalized = "MCI (Hamrah-e-Aval)")
+        val mciOrdered = engine.orderForInitialConnect(configs, emptyList(), mciCtx)
+        assertEquals("r443", mciOrdered.first().tag)
+        assertEquals("xh", mciOrdered[1].tag)
+        assertEquals("hu", mciOrdered.last().tag)
+
+        val wifiCtx = NetworkContext(networkType = NetworkType.WIFI, operatorNormalized = "WiFi")
+        val wifiOrdered = engine.orderForInitialConnect(configs, emptyList(), wifiCtx)
+        assertEquals("hy2", wifiOrdered.first().tag)
+        assertEquals("r443", wifiOrdered[1].tag)
+        assertEquals("hu", wifiOrdered.last().tag)
+    }
 }

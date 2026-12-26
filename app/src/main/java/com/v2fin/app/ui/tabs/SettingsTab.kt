@@ -52,6 +52,9 @@ fun SettingsTab(
     appLanguage: AppLanguage,
     bypassRegion: BypassRegion,
     diagnosticsEnabled: Boolean,
+    isSyncing: Boolean = false,
+    syncStatusMessage: String? = null,
+    syncIsError: Boolean = false,
     onThemeChange: (ThemeMode) -> Unit,
     onLanguageChange: (AppLanguage) -> Unit,
     onBypassRegionChange: (BypassRegion) -> Unit,
@@ -178,8 +181,46 @@ fun SettingsTab(
             }
         }
 
-        Button(onClick = onSyncNow, modifier = Modifier.fillMaxWidth()) {
-            Text(stringResource(R.string.settings_sync_now))
+        Button(
+            onClick = onSyncNow,
+            enabled = !isSyncing,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            if (isSyncing) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.onPrimary,
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text("در حال همگام‌سازی کانفیگ‌ها...")
+            } else {
+                Text(stringResource(R.string.settings_sync_now))
+            }
+        }
+        if (!syncStatusMessage.isNullOrBlank()) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (syncIsError) {
+                        MaterialTheme.colorScheme.errorContainer
+                    } else {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    }
+                ),
+            ) {
+                Text(
+                    text = syncStatusMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (syncIsError) {
+                        MaterialTheme.colorScheme.onErrorContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSecondaryContainer
+                    },
+                    modifier = Modifier.padding(12.dp),
+                )
+            }
         }
 
         // App update checker card

@@ -31,7 +31,10 @@ import com.v2fin.app.domain.network.NetworkContextProvider
 import com.v2fin.app.domain.probe.ProbeOrchestrator
 import com.v2fin.app.domain.probe.ProbePriority
 import com.v2fin.app.domain.probe.ProbeSource
+import com.v2fin.app.domain.smart.ConnectionRecoveryPolicy
+import com.v2fin.app.domain.smart.RaceAttemptOutcome
 import com.v2fin.app.domain.smart.ServerPredictionEngine
+import com.v2fin.app.domain.smart.StaggeredRacingCoordinator
 import com.v2fin.app.model.AppSettings
 import com.v2fin.app.model.NetworkContext
 import com.v2fin.app.model.NetworkType
@@ -66,10 +69,12 @@ class SmartVpnService : VpnService() {
     companion object {
         const val ACTION_START = "com.v2fin.app.ACTION_START"
         const val ACTION_STOP = "com.v2fin.app.ACTION_STOP"
+        const val ACTION_TOGGLE = "com.v2fin.app.ACTION_TOGGLE"
         const val ACTION_FORCE_PROBE = "com.v2fin.app.ACTION_FORCE_PROBE"
         const val ACTION_SELECT_PROXY = "com.v2fin.app.ACTION_SELECT_PROXY"
         const val ACTION_CLEAR_MANUAL_OVERRIDE = "com.v2fin.app.ACTION_CLEAR_MANUAL_OVERRIDE"
         const val EXTRA_PROXY_TAG = "extra_proxy_tag"
+        const val EXTRA_AUTO_CONNECT = "extra_auto_connect"
 
         private const val CHANNEL_ID = "v2fin_vpn_channel"
         private const val NOTIF_ID = 1001
@@ -88,6 +93,8 @@ class SmartVpnService : VpnService() {
     private lateinit var processManager: SingBoxProcessManager
     private lateinit var xraySidecarManager: XraySidecarManager
     private val predictionEngine = ServerPredictionEngine()
+    private val staggeredRacingCoordinator = StaggeredRacingCoordinator()
+    private val recoveryPolicy = ConnectionRecoveryPolicy()
     private val orchestrator: ProbeOrchestrator = ProbeOrchestrator.shared
 
     private var tunInterface: ParcelFileDescriptor? = null
@@ -254,6 +261,7 @@ class SmartVpnService : VpnService() {
         when (intent?.action) {
             ACTION_START -> startTunnel()
             ACTION_STOP -> stopTunnel(stopServiceSelf = true)
+            ACTION_TOGGLE -> handleNotificationToggle()
             ACTION_FORCE_PROBE -> triggerManualProbe()
             ACTION_SELECT_PROXY -> {
                 val tag = intent.getStringExtra(EXTRA_PROXY_TAG)
@@ -329,14 +337,17 @@ class SmartVpnService : VpnService() {
                 copyAssetIfExists("rules/geosite-ir.srs", File(rulesDir, "geosite-ir.srs"))
                 copyAssetIfExists("rules/geoip-ir.srs", File(rulesDir, "geoip-ir.srs"))
 
-                // 2. Context-aware Smart Instant Start using ServerPredictionEngine
+                // 2. Context-aware Smart Instant Start using ServerPredictionEngine + operator hints
                 val recentSamples = telemetryRepository.getSamplesSince(
                     System.currentTimeMillis() - 7L * 24L * 3_600_000L
                 )
+                val operatorHints = repository.loadOperatorHints()
+                    .ifEmpty { ServerPredictionEngine.DEFAULT_OPERATOR_HINTS }
                 val prediction = predictionEngine.predictBest(
                     configs = loadedConfigs,
                     samples = recentSamples,
-                    currentContext = currentNetworkContext
+                    currentContext = currentNetworkContext,
+                    operatorHints = operatorHints
                 )
 
                 // Start optional Xray sidecar before sing-box if any XHTTP/SplitHTTP configs exist
@@ -376,11 +387,17 @@ class SmartVpnService : VpnService() {
                     activeXhttpPortMap = emptyMap()
                 }
 
-                val availableConfigs = if (activeXhttpPortMap.isEmpty()) {
+                val rawAvailableConfigs = if (activeXhttpPortMap.isEmpty()) {
                     loadedConfigs.filterNot { XraySidecarManager.isXhttpConfig(it) }.ifEmpty { loadedConfigs }
                 } else {
                     loadedConfigs
                 }
+                val availableConfigs = predictionEngine.orderForInitialConnect(
+                    configs = rawAvailableConfigs,
+                    samples = recentSamples,
+                    currentContext = currentNetworkContext,
+                    operatorHints = operatorHints
+                )
                 val initialConfig = availableConfigs.find { it.tag == prediction?.configTag } ?: availableConfigs.first()
                 activeTag = initialConfig.tag
                 activeServerSinceMs = System.currentTimeMillis()
@@ -488,12 +505,30 @@ class SmartVpnService : VpnService() {
                 }
 
                 // MANDATORY REAL-TRAFFIC VERIFICATION BEFORE MARKING CONNECTED
-                val verified = probeManager.verifyTunnelConnectivity(
+                // Phase 1 Fast Connect + Staggered Racing via isolated Clash API outbound delay tests
+                val raceResult = staggeredRacingCoordinator.race(availableConfigs) { cfg ->
+                    val delayRes = ClashApiClient.testOutboundDelay(
+                        proxyTag = cfg.tag,
+                        timeoutMs = 3_500
+                    )
+                    RaceAttemptOutcome(
+                        candidate = cfg,
+                        success = delayRes.ok && delayRes.delayMs > 0L,
+                        latencyMs = delayRes.delayMs,
+                        durationMs = delayRes.durationMs,
+                        errorCategory = delayRes.errorCategory
+                    )
+                }
+                val racedWinner = raceResult.winner?.let { win ->
+                    win.candidate to win.latencyMs
+                }
+                val verified = racedWinner ?: probeManager.verifyTunnelConnectivity(
                     configs = availableConfigs,
                     preferredTag = activeTag
                 ) ?: throw IllegalStateException(
                     "تونل ایجاد شد اما هیچ سروری ترافیک واقعی عبور نداد (اتصال ناموفق)."
                 )
+                recoveryPolicy.onRecovered()
 
                 val (verifiedConfig, initialDelayMs) = verified
                 if (verifiedConfig.tag != activeTag) {
@@ -1019,7 +1054,11 @@ class SmartVpnService : VpnService() {
             )
         }
         appendLog("سرویس VPN متوقف شد.", DiagLevel.INFO, DiagCategory.VPN)
+        recoveryPolicy.invalidateInFlight()
         stopForeground(STOP_FOREGROUND_REMOVE)
+        if (repository.loadSettings().showQuickToggleNotification) {
+            showIdleQuickToggleNotification()
+        }
         if (stopServiceSelf) {
             stopSelf()
         }
@@ -1061,20 +1100,74 @@ class SmartVpnService : VpnService() {
         }
     }
 
-    private fun buildNotification(title: String, text: String): Notification {
+    private fun handleNotificationToggle() {
+        val st = _status.value
+        if (st.isConnected || st.isConnecting) {
+            stopTunnel(stopServiceSelf = true)
+            return
+        }
+        if (VpnService.prepare(this) != null) {
+            val permIntent = Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                putExtra(EXTRA_AUTO_CONNECT, true)
+            }
+            startActivity(permIntent)
+            return
+        }
+        startTunnel()
+    }
+
+    private fun buildNotification(
+        title: String,
+        text: String,
+        isActiveSession: Boolean = true
+    ): Notification {
         val openIntent = PendingIntent.getActivity(
             this,
             0,
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
+        val toggleActionIntent = Intent(this, SmartVpnService::class.java).apply {
+            action = if (isActiveSession) ACTION_STOP else ACTION_TOGGLE
+        }
+        val togglePending = PendingIntent.getService(
+            this,
+            if (isActiveSession) 101 else 102,
+            toggleActionIntent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val actionLabel = if (isActiveSession) "قطع اتصال" else "اتصال VPN"
+        val actionIcon = if (isActiveSession) {
+            android.R.drawable.ic_menu_close_clear_cancel
+        } else {
+            android.R.drawable.ic_media_play
+        }
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(title)
             .setContentText(text)
             .setSmallIcon(R.drawable.ic_vpn_notification)
             .setContentIntent(openIntent)
-            .setOngoing(true)
+            .setOngoing(isActiveSession)
+            .setOnlyAlertOnce(true)
+            .addAction(actionIcon, actionLabel, togglePending)
             .build()
+    }
+
+    private fun showIdleQuickToggleNotification() {
+        if (!notificationManager.hasNotificationPermission()) return
+        try {
+            val nm = getSystemService(NotificationManager::class.java) ?: return
+            nm.notify(
+                NOTIF_ID,
+                buildNotification(
+                    title = "V2Fin آماده اتصال",
+                    text = "برای روشن کردن VPN از همین نوار اقدام کنید",
+                    isActiveSession = false
+                )
+            )
+        } catch (_: Exception) {
+        }
     }
 
     private fun startForegroundSafe(title: String, text: String) {

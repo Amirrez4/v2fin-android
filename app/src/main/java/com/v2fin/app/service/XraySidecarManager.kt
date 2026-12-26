@@ -199,20 +199,36 @@ class XraySidecarManager(
             }
 
             val transport = sb["transport"] as? Map<String, Any> ?: emptyMap()
+            val normalizedMode = when ((transport["mode"] as? String)?.trim()?.lowercase()) {
+                "auto", "packet-up", "stream-up", "stream-one" -> (transport["mode"] as String).trim().lowercase()
+                else -> "auto"
+            }
             val xhttpSettings = mutableMapOf<String, Any>(
                 "path" to ((transport["path"] as? String)?.takeIf { it.isNotBlank() } ?: "/"),
-                "mode" to ((transport["mode"] as? String)?.takeIf { it.isNotBlank() } ?: "auto")
+                "mode" to normalizedMode
             )
             (transport["host"] as? String)?.takeIf { it.isNotBlank() }?.let {
                 xhttpSettings["host"] = it
             }
-            (transport["extra"] as? String)?.takeIf { it.isNotBlank() }?.let { extraRaw ->
-                try {
-                    val parsedExtra = JsonParser.parseString(extraRaw)
-                    if (parsedExtra.isJsonObject) {
-                        xhttpSettings["extra"] = parsedExtra
+            when (val extraRaw = transport["extra"]) {
+                is String -> {
+                    if (extraRaw.isNotBlank()) {
+                        try {
+                            val parsedExtra = JsonParser.parseString(extraRaw)
+                            if (parsedExtra.isJsonObject) {
+                                xhttpSettings["extra"] = parsedExtra
+                            }
+                        } catch (_: Exception) {
+                        }
                     }
-                } catch (_: Exception) {
+                }
+                is Map<*, *> -> {
+                    if (extraRaw.isNotEmpty()) {
+                        val parsedExtra = gson.toJsonTree(extraRaw)
+                        if (parsedExtra.isJsonObject) {
+                            xhttpSettings["extra"] = parsedExtra
+                        }
+                    }
                 }
             }
 
@@ -224,13 +240,13 @@ class XraySidecarManager(
             val tlsMap = sb["tls"] as? Map<String, Any>
             val realityMap = tlsMap?.get("reality") as? Map<String, Any>
             val utlsMap = tlsMap?.get("utls") as? Map<String, Any>
-            val sni = (tlsMap?.get("server_name") as? String)?.takeIf { it.isNotBlank() } ?: server
-            val fp = (utlsMap?.get("fingerprint") as? String)?.takeIf { it.isNotBlank() } ?: "chrome"
+            val rawSni = (tlsMap?.get("server_name") as? String)?.trim()?.takeIf { it.isNotBlank() }
+            val fp = (utlsMap?.get("fingerprint") as? String)?.trim()?.takeIf { it.isNotBlank() } ?: "chrome"
 
             if (realityMap != null && realityMap["enabled"] == true) {
                 streamSettings["security"] = "reality"
                 val realitySettings = mutableMapOf<String, Any>(
-                    "serverName" to sni,
+                    "serverName" to (rawSni ?: server),
                     "fingerprint" to fp,
                     "publicKey" to (realityMap["public_key"] as? String ?: ""),
                     "shortId" to (realityMap["short_id"] as? String ?: "")
@@ -242,10 +258,20 @@ class XraySidecarManager(
             } else if (tlsMap?.get("enabled") == true) {
                 streamSettings["security"] = "tls"
                 val tlsSettings = mutableMapOf<String, Any>(
-                    "serverName" to sni,
                     "allowInsecure" to (tlsMap["insecure"] == true),
                     "fingerprint" to fp
                 )
+                // RFC 6066 forbids raw IP literals in TLS wire SNI (Go crypto/tls omits them automatically).
+                // Omit serverName when it matches the dialed IP; keep it when connecting to a different IP
+                // literal (e.g., IPv6 endpoint sharing an IPv4-SAN cert) so TLS SAN verification succeeds.
+                val cleanSni = rawSni?.trim()?.trim('[', ']')
+                val keepServerName = !cleanSni.isNullOrBlank() && (
+                    !isIpLiteral(cleanSni) ||
+                        (isIpLiteral(server) && !cleanSni.equals(server, ignoreCase = true))
+                    )
+                if (keepServerName) {
+                    tlsSettings["serverName"] = cleanSni!!
+                }
                 val alpn = (tlsMap["alpn"] as? List<*>)?.mapNotNull { it as? String }?.filter { it.isNotBlank() }
                 if (!alpn.isNullOrEmpty()) {
                     tlsSettings["alpn"] = alpn
@@ -261,6 +287,16 @@ class XraySidecarManager(
                 "settings" to settings,
                 "streamSettings" to streamSettings
             )
+        }
+
+        internal fun isIpLiteral(raw: String): Boolean {
+            val clean = raw.trim().trim('[', ']')
+            if (clean.isEmpty()) return false
+            if (clean.contains(':')) return true
+            val parts = clean.split('.')
+            return parts.size == 4 && parts.all { p ->
+                p.isNotEmpty() && p.all { it.isDigit() } && (p.toIntOrNull() in 0..255)
+            }
         }
     }
 

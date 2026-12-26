@@ -91,7 +91,7 @@ object ConfigParser {
         return try {
             val uri = Uri.parse(uriStr)
             val uuid = uri.userInfo?.takeIf { it.isNotBlank() } ?: return null
-            val host = uri.host?.takeIf { it.isNotBlank() } ?: return null
+            val host = uri.host?.trim('[', ']')?.takeIf { it.isNotBlank() } ?: return null
             val port = if (uri.port > 0) uri.port else 443
             val name = decodeFragment(uri.fragment, "VLESS-$host-$index")
             val tag = newUniqueTag("proxy_vless")
@@ -237,7 +237,7 @@ object ConfigParser {
         return try {
             val uri = Uri.parse(uriStr)
             val password = uri.userInfo?.takeIf { it.isNotBlank() } ?: return null
-            val host = uri.host?.takeIf { it.isNotBlank() } ?: return null
+            val host = uri.host?.trim('[', ']')?.takeIf { it.isNotBlank() } ?: return null
             val port = if (uri.port > 0) uri.port else 443
             val name = decodeFragment(uri.fragment, "Trojan-$host-$index")
             val tag = newUniqueTag("proxy_trojan")
@@ -301,7 +301,7 @@ object ConfigParser {
             }
             val uri = Uri.parse(normalized)
             val password = uri.userInfo?.takeIf { it.isNotBlank() } ?: return null
-            val host = uri.host?.takeIf { it.isNotBlank() } ?: return null
+            val host = uri.host?.trim('[', ']')?.takeIf { it.isNotBlank() } ?: return null
             val port = if (uri.port > 0) uri.port else 443
             val name = decodeFragment(uri.fragment, "HY2-$host-$index")
             val tag = newUniqueTag("proxy_hy2")
@@ -320,6 +320,10 @@ object ConfigParser {
             val pinSha256 = (uri.getQueryParameter("pinSHA256") ?: uri.getQueryParameter("pinsha256"))
                 ?.takeIf { it.isNotBlank() }
             val alpnList = parseAlpnList(uri.getQueryParameter("alpn"))
+            val serverPorts = parseHysteria2PortRanges(uri.getQueryParameter("mport"))
+            val hopInterval = parseHopInterval(
+                uri.getQueryParameter("hop_interval") ?: uri.getQueryParameter("hop")
+            )
 
             val tlsMap = mutableMapOf<String, Any>(
                 "enabled" to true,
@@ -337,10 +341,16 @@ object ConfigParser {
                 "type" to "hysteria2",
                 "tag" to tag,
                 "server" to host,
-                "server_port" to port,
                 "password" to password,
                 "tls" to tlsMap
             )
+            if (serverPorts.isNotEmpty()) {
+                // sing-box v1.11.4 uses colon-delimited server_ports ranges and omits server_port
+                outbound["server_ports"] = serverPorts
+                outbound["hop_interval"] = hopInterval
+            } else {
+                outbound["server_port"] = port
+            }
             if (upMbps != null && upMbps > 0) {
                 outbound["up_mbps"] = upMbps
             }
@@ -489,6 +499,48 @@ object ConfigParser {
     private fun parseMbps(raw: String?): Int? {
         if (raw.isNullOrBlank()) return null
         return Regex("\\d+").find(raw)?.value?.toIntOrNull()
+    }
+
+    /**
+     * Parses Hysteria2 `mport` values (e.g. `25000-35000`, `25000:35000`, or comma-separated
+     * ranges/ports) into sing-box v1.11.4 `server_ports` colon format (`["25000:35000"]`).
+     */
+    internal fun parseHysteria2PortRanges(raw: String?): List<String> {
+        if (raw.isNullOrBlank()) return emptyList()
+        val result = LinkedHashSet<String>()
+        raw.split(",").forEach { token ->
+            val clean = token.trim()
+            if (clean.isEmpty()) return@forEach
+            val sep = when {
+                clean.contains('-') -> '-'
+                clean.contains(':') -> ':'
+                else -> null
+            }
+            if (sep != null) {
+                val parts = clean.split(sep, limit = 2)
+                val start = parts.getOrNull(0)?.trim()?.toIntOrNull()
+                val end = parts.getOrNull(1)?.trim()?.toIntOrNull()
+                if (start != null && end != null && start in 1..65535 && end in 1..65535 && start <= end) {
+                    result.add("$start:$end")
+                }
+            } else {
+                val single = clean.toIntOrNull()
+                if (single != null && single in 1..65535) {
+                    result.add("$single:$single")
+                }
+            }
+        }
+        return result.toList()
+    }
+
+    internal fun parseHopInterval(raw: String?): String {
+        val clean = raw?.trim()?.lowercase().orEmpty()
+        if (clean.isEmpty()) return "30s"
+        clean.toIntOrNull()?.let { secs ->
+            return "${secs.coerceIn(5, 3600)}s"
+        }
+        val durationPattern = Regex("^\\d+(ms|s|m|h)(\\d+(ms|s|m|h))*$")
+        return if (durationPattern.matches(clean)) clean else "30s"
     }
 
     private fun decodeFragment(fragment: String?, fallback: String): String {

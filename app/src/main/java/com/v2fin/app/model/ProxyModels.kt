@@ -47,7 +47,8 @@ data class AppSettings(
     val explicitlyUnbypassedPackages: Set<String> = emptySet(),
     val clientModeAdvancedUnlocked: Boolean = false,
     val apiBaseUrl: String = "https://tarazyar.top",
-    val autoConnectOnLogin: Boolean = true
+    val autoConnectOnLogin: Boolean = true,
+    val showQuickToggleNotification: Boolean = true
 )
 
 enum class VpnConnectionState {

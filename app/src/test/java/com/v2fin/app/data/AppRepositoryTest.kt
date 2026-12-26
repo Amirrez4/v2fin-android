@@ -119,6 +119,7 @@ class AppRepositoryTest {
         repo.saveLastSyncAtMs(123456789L)
         repo.saveCleanCfIps(listOf("188.114.99.224"))
         repo.saveBypassDomains(setOf(".ir", "digikala.com"))
+        repo.saveOperatorHints(mapOf("MCI" to listOf("REALITY-443", "XHTTP")))
 
         assertEquals("jwt-token-xyz", repo.loadAuthToken())
         assertEquals("ali", repo.loadClientAccount()?.username)
@@ -127,6 +128,7 @@ class AppRepositoryTest {
         assertEquals(123456789L, repo.loadLastSyncAtMs())
         assertEquals(listOf("188.114.99.224"), repo.loadCleanCfIps())
         assertEquals(setOf(".ir", "digikala.com"), repo.loadBypassDomains())
+        assertEquals(mapOf("MCI" to listOf("REALITY-443", "XHTTP")), repo.loadOperatorHints())
 
         repo.clearAuthSession()
         assertNull(repo.loadAuthToken())

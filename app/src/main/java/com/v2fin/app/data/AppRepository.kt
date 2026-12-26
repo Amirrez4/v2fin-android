@@ -39,6 +39,7 @@ class AppRepository(context: Context) {
         private const val KEY_LAST_SYNC_AT_MS = "last_sync_at_ms"
         private const val KEY_CLEAN_CF_IPS_JSON = "clean_cf_ips_json"
         private const val KEY_BYPASS_DOMAINS_JSON = "iran_bypass_domains_json"
+        private const val KEY_OPERATOR_HINTS_JSON = "operator_hints_json"
         private const val KEY_LEGACY_MIGRATED = "legacy_prefs_migrated_v1"
 
         private val gson = Gson()
@@ -280,12 +281,46 @@ class AppRepository(context: Context) {
         }
     }
 
+    fun saveOperatorHints(hints: Map<String, List<String>>) {
+        prefs.edit().putString(KEY_OPERATOR_HINTS_JSON, gson.toJson(hints)).apply()
+    }
+
+    fun loadOperatorHints(): Map<String, List<String>> {
+        val json = prefs.getString(KEY_OPERATOR_HINTS_JSON, null) ?: return emptyMap()
+        return try {
+            val type = object : TypeToken<Map<String, List<String>>>() {}.type
+            gson.fromJson<Map<String, List<String>>>(json, type) ?: emptyMap()
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    fun saveTrialVerification(deadlineMs: Long, botUrl: String) {
+        prefs.edit()
+            .putLong("trial_verify_deadline_ms", deadlineMs)
+            .putString("trial_bot_url", botUrl)
+            .apply()
+    }
+
+    fun loadTrialVerifyDeadlineMs(): Long = prefs.getLong("trial_verify_deadline_ms", 0L)
+
+    fun loadTrialBotUrl(): String = prefs.getString("trial_bot_url", null).orEmpty()
+
+    fun clearTrialVerification() {
+        prefs.edit()
+            .remove("trial_verify_deadline_ms")
+            .remove("trial_bot_url")
+            .apply()
+    }
+
     fun clearAuthSession() {
         prefs.edit()
             .remove(KEY_AUTH_TOKEN)
             .remove(KEY_CLIENT_ACCOUNT_JSON)
             .remove(KEY_MANUAL_MODE)
             .remove(KEY_LAST_SYNC_AT_MS)
+            .remove("trial_verify_deadline_ms")
+            .remove("trial_bot_url")
             .apply()
     }
 

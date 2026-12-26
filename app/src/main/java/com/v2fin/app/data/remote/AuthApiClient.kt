@@ -11,8 +11,15 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import com.v2fin.app.core.SingBoxConfigGenerator
+import com.v2fin.app.service.SmartVpnService
 import java.io.IOException
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.ProxySelector
+import java.net.SocketAddress
+import java.net.URI
 import java.net.UnknownHostException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
@@ -47,7 +54,20 @@ data class AuthLoginResponse(
     @SerializedName("wallet_balance_usd_cents") val walletBalanceUsdCents: Long = 0L,
     @SerializedName("wallet_balance_irr") val walletBalanceIrr: Long = 0L,
     @SerializedName("referral_code") val referralCode: String = "",
-    @SerializedName("portal_base_url") val portalBaseUrl: String = ""
+    @SerializedName("portal_base_url") val portalBaseUrl: String = "",
+    @SerializedName("is_trial") val isTrial: Boolean = false,
+    @SerializedName("trial_verify_deadline_ms") val trialVerifyDeadlineMs: Long = 0L,
+    @SerializedName("trial_bot_url") val trialBotUrl: String = ""
+)
+
+data class TrialStartRequest(
+    @SerializedName("device_id") val deviceId: String
+)
+
+data class TrialStatusResponse(
+    @SerializedName("status") val status: String = "pending_verify",
+    @SerializedName("message_fa") val messageFa: String = "",
+    @SerializedName("switched_login") val switchedLogin: AuthLoginResponse? = null
 )
 
 data class TelegramInitResponse(
@@ -141,19 +161,20 @@ class AuthApiClient(
                     emptyList()
                 }
 
-                return if (systemAddresses.isNotEmpty()) {
-                    val seen = systemAddresses.mapNotNull { it.hostAddress }.toMutableSet()
-                    val combined = systemAddresses.toMutableList()
-                    for (fb in fallbackAddresses) {
-                        val ip = fb.hostAddress
-                        if (ip != null && seen.add(ip)) {
-                            combined.add(fb)
-                        }
+                val bootstrapAddresses = runCatching {
+                    BootstrapResolver.resolveBootstrapAddresses(hostname)
+                }.getOrDefault(emptyList())
+
+                val seen = LinkedHashSet<String>()
+                val combined = mutableListOf<InetAddress>()
+                // Priority: 1) Decrypted remote bootstrap server IPs, 2) Clean system DNS, 3) Legacy fallbacks
+                for (addr in bootstrapAddresses + systemAddresses + fallbackAddresses) {
+                    val ip = addr.hostAddress
+                    if (ip != null && seen.add(ip)) {
+                        combined.add(addr)
                     }
-                    combined
-                } else {
-                    fallbackAddresses
                 }
+                return combined.ifEmpty { fallbackAddresses }
             }
         }
 
@@ -165,8 +186,51 @@ class AuthApiClient(
                 addr.isAnyLocalAddress
         }
 
+        /**
+         * Dynamic ProxySelector: because SmartVpnService calls addDisallowedApplication(packageName)
+         * to prevent sing-box/Xray socket loops, app-originated HTTP requests to tarazyar.top would
+         * otherwise bypass TUN and hit Iranian DPI (Connection reset). When V2Fin VPN is connected,
+         * route app API traffic through sing-box's local SOCKS5 inbound (127.0.0.1:10808) first,
+         * falling back to direct if local SOCKS is unavailable or VPN is disconnected.
+         */
+        val vpnAwareProxySelector: ProxySelector = object : ProxySelector() {
+            override fun select(uri: URI?): List<Proxy> {
+                val host = uri?.host?.lowercase().orEmpty()
+                if (host == "127.0.0.1" || host == "localhost" || host == "::1") {
+                    return listOf(Proxy.NO_PROXY)
+                }
+                val vpnConnected = runCatching { SmartVpnService.status.value.isConnected }.getOrDefault(false)
+                return if (vpnConnected) {
+                    listOf(
+                        Proxy(
+                            Proxy.Type.SOCKS,
+                            InetSocketAddress("127.0.0.1", SingBoxConfigGenerator.MAIN_SOCKS_PORT)
+                        ),
+                        Proxy.NO_PROXY
+                    )
+                } else {
+                    listOf(Proxy.NO_PROXY)
+                }
+            }
+
+            override fun connectFailed(uri: URI?, sa: SocketAddress?, ioe: IOException?) {
+                // OkHttp automatically falls back to the next proxy in select() list (Proxy.NO_PROXY)
+            }
+        }
+
         fun createDefaultOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
+            .proxySelector(vpnAwareProxySelector)
             .dns(resilientDns)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(25, TimeUnit.SECONDS)
+            .build()
+
+        fun createFragmentingOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
+            .proxySelector(vpnAwareProxySelector)
+            .dns(resilientDns)
+            .socketFactory(FragmentingSocketFactory())
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
@@ -176,6 +240,7 @@ class AuthApiClient(
 
     private val gson = Gson()
     private val httpClient: OkHttpClient = client ?: createDefaultOkHttpClient()
+    private val fragmentingHttpClient: OkHttpClient by lazy { client ?: createFragmentingOkHttpClient() }
 
     suspend fun login(
         username: String,
@@ -184,6 +249,20 @@ class AuthApiClient(
     ): AuthLoginResponse = withContext(Dispatchers.IO) {
         val url = "${normalizeBaseUrl(baseUrl)}/api/v1/auth/login"
         val payload = gson.toJson(AuthLoginRequest(username = username.trim(), password = password))
+        val request = Request.Builder()
+            .url(url)
+            .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+            .header("Accept", "application/json")
+            .build()
+        executeJson(request, AuthLoginResponse::class.java)
+    }
+
+    suspend fun startFreeTrial(
+        deviceId: String,
+        baseUrl: String = defaultBaseUrl
+    ): AuthLoginResponse = withContext(Dispatchers.IO) {
+        val url = "${normalizeBaseUrl(baseUrl)}/api/v1/auth/trial/start"
+        val payload = gson.toJson(TrialStartRequest(deviceId = deviceId.trim()))
         val request = Request.Builder()
             .url(url)
             .post(payload.toRequestBody(JSON_MEDIA_TYPE))
@@ -222,6 +301,20 @@ class AuthApiClient(
         executeJson(request, TelegramPollResponse::class.java)
     }
 
+    suspend fun getTrialStatus(
+        accessToken: String,
+        baseUrl: String = defaultBaseUrl
+    ): TrialStatusResponse = withContext(Dispatchers.IO) {
+        val url = "${normalizeBaseUrl(baseUrl)}/api/v1/auth/trial/status"
+        val request = Request.Builder()
+            .url(url)
+            .get()
+            .header("Authorization", "Bearer $accessToken")
+            .header("Accept", "application/json")
+            .build()
+        executeJson(request, TrialStatusResponse::class.java)
+    }
+
     suspend fun syncClient(
         accessToken: String,
         baseUrl: String = defaultBaseUrl
@@ -238,28 +331,62 @@ class AuthApiClient(
 
     private fun <T> executeJson(request: Request, clazz: Class<T>): T {
         try {
-            httpClient.newCall(request).execute().use { response ->
-                val rawBody = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    val detail = try {
-                        gson.fromJson(rawBody, ApiErrorDetail::class.java)?.detail
-                    } catch (_: Exception) {
-                        null
-                    }
-                    val msg = detail?.takeIf { it.isNotBlank() }
-                        ?: "خطای سرور (${response.code})"
-                    throw AuthApiException(response.code, msg)
-                }
-                return gson.fromJson(rawBody, clazz)
-                    ?: throw AuthApiException(response.code, "پاسخ خالی از سرور دریافت شد")
-            }
+            return executeSingle(httpClient, request, clazz)
         } catch (e: AuthApiException) {
             throw e
-        } catch (e: UnknownHostException) {
-            throw AuthApiException(0, "خطا در دسترسی به سرور احراز هویت (DNS)", isUnauthorized = false)
-        } catch (e: IOException) {
-            throw AuthApiException(0, e.message ?: "خطا در ارتباط با سرور", isUnauthorized = false)
+        } catch (firstErr: IOException) {
+            val vpnConnected = runCatching { SmartVpnService.status.value.isConnected }.getOrDefault(false)
+            if (vpnConnected) {
+                throw mapIoException(firstErr)
+            }
+            // Pre-VPN DPI/DNS bypass fallback: force-refresh encrypted bootstrap and retry with TLS ClientHello fragmentation
+            runCatching { BootstrapResolver.resolveBootstrapAddresses(request.url.host, forceRefresh = true) }
+            try {
+                return executeSingle(fragmentingHttpClient, request, clazz)
+            } catch (e: AuthApiException) {
+                throw e
+            } catch (fragErr: IOException) {
+                // Also try any alternate api_base_urls delivered inside bootstrap.enc
+                val pathAndQuery = request.url.encodedPath +
+                    (request.url.encodedQuery?.let { "?$it" }.orEmpty())
+                for (altBase in BootstrapResolver.getBootstrapBaseUrls()) {
+                    val altUrl = "${altBase.trimEnd('/')}$pathAndQuery"
+                    if (altUrl == request.url.toString()) continue
+                    val altReq = request.newBuilder().url(altUrl).build()
+                    try {
+                        return executeSingle(fragmentingHttpClient, altReq, clazz)
+                    } catch (e: AuthApiException) {
+                        throw e
+                    } catch (_: IOException) {
+                        // try next bootstrap base URL
+                    }
+                }
+                throw mapIoException(fragErr)
+            }
         }
+    }
+
+    private fun <T> executeSingle(clientToUse: OkHttpClient, request: Request, clazz: Class<T>): T {
+        clientToUse.newCall(request).execute().use { response ->
+            val rawBody = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                val detail = try {
+                    gson.fromJson(rawBody, ApiErrorDetail::class.java)?.detail
+                } catch (_: Exception) {
+                    null
+                }
+                val msg = detail?.takeIf { it.isNotBlank() }
+                    ?: "خطای سرور (${response.code})"
+                throw AuthApiException(response.code, msg)
+            }
+            return gson.fromJson(rawBody, clazz)
+                ?: throw AuthApiException(response.code, "پاسخ خالی از سرور دریافت شد")
+        }
+    }
+
+    private fun mapIoException(e: IOException): AuthApiException = when (e) {
+        is UnknownHostException -> AuthApiException(0, "خطا در دسترسی به سرور احراز هویت (DNS)", isUnauthorized = false)
+        else -> AuthApiException(0, e.message ?: "خطا در ارتباط با سرور", isUnauthorized = false)
     }
 
     private fun normalizeBaseUrl(raw: String): String {

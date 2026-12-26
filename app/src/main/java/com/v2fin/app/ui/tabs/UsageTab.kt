@@ -33,6 +33,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -93,11 +94,10 @@ fun UsageTab(
     onSelectProxy: (String) -> Unit,
     onImportSubscriptions: (List<String>) -> Unit,
 ) {
-    var subTab by remember { mutableIntStateOf(0) } // 0 = Subscription Quota, 1 = Live Stats & Configs
-    var selectedRange by remember { mutableIntStateOf(30) }
-    var subUrlsInput by remember(savedSubUrls) {
-        mutableStateOf(savedSubUrls.joinToString("\n"))
-    }
+    var subTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Subscription Quota, 1 = Live Stats & Configs
+    var selectedRange by rememberSaveable { mutableIntStateOf(30) }
+    // 0 = Default, 1 = Lowest Ping, 2 = Highest Speed
+    var configSortMode by rememberSaveable { mutableIntStateOf(0) }
 
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(vpnStatus.isConnected, vpnStatus.activeServerSinceMs) {
@@ -357,70 +357,55 @@ fun UsageTab(
                 }
             }
 
-            // Resilient Subscription Import / Update (multi-endpoint, works without VPN on reachable mirrors)
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.sub_import_title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text(
-                        stringResource(R.string.sub_import_desc),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    OutlinedTextField(
-                        value = subUrlsInput,
-                        onValueChange = { subUrlsInput = it },
-                        label = { Text(stringResource(R.string.sub_urls_label)) },
-                        minLines = 2,
-                        maxLines = 4,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    if (!subImportMessage.isNullOrBlank()) {
-                        Text(subImportMessage, style = MaterialTheme.typography.bodySmall, color = V2FinColors.Cyan)
-                    }
-                    Button(
-                        modifier = Modifier.fillMaxWidth(),
-                        enabled = !isSubImporting,
-                        onClick = {
-                            val list = subUrlsInput.lines().map { it.trim() }.filter { it.isNotBlank() }
-                            onImportSubscriptions(list)
-                        },
-                    ) {
-                        if (isSubImporting) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                            Spacer(modifier = Modifier.width(8.dp))
-                        }
-                        Text(stringResource(R.string.sub_import_btn))
-                    }
-                }
-            }
-
-            if (recentSessions.isNotEmpty()) {
-                Text(stringResource(R.string.stats_history_title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                recentSessions.take(8).forEach { sess ->
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text("${sess.configName} (${sess.protocol})", fontWeight = FontWeight.SemiBold)
-                            Text(
-                                "${sess.server}:${sess.port} · ${sess.avgDelayMs}ms · ↓${formatBytes(sess.rxBytes)} ↑${formatBytes(sess.txBytes)} · ${sess.finalState}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
-
             if (configs.isNotEmpty()) {
-                Text(stringResource(R.string.stats_configs_title, configs.size), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                configs.take(25).forEach { cfg ->
+                Text(
+                    stringResource(R.string.stats_configs_title, configs.size),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = configSortMode == 0,
+                        onClick = { configSortMode = 0 },
+                        label = { Text("پیش‌فرض") },
+                    )
+                    FilterChip(
+                        selected = configSortMode == 1,
+                        onClick = { configSortMode = 1 },
+                        label = { Text("کمترین پینگ") },
+                    )
+                    FilterChip(
+                        selected = configSortMode == 2,
+                        onClick = { configSortMode = 2 },
+                        label = { Text("بیشترین سرعت") },
+                    )
+                }
+
+                val sortedConfigs = remember(configs, vpnStatus.metricsMap, configSortMode) {
+                    when (configSortMode) {
+                        1 -> configs.sortedWith(
+                            compareBy<ProxyConfig> { cfg ->
+                                val m = vpnStatus.metricsMap[cfg.tag]
+                                if (m != null && m.isAlive && m.ttfbMs > 0L) 0 else 1
+                            }.thenBy { cfg ->
+                                val m = vpnStatus.metricsMap[cfg.tag]
+                                if (m != null && m.isAlive && m.ttfbMs > 0L) m.ttfbMs else Long.MAX_VALUE
+                            }
+                        )
+                        2 -> configs.sortedWith(
+                            compareBy<ProxyConfig> { cfg ->
+                                val m = vpnStatus.metricsMap[cfg.tag]
+                                if (m != null && m.isAlive && m.downloadMbps > 0.0) 0 else 1
+                            }.thenByDescending { cfg ->
+                                val m = vpnStatus.metricsMap[cfg.tag]
+                                if (m != null && m.isAlive) m.downloadMbps else -1.0
+                            }
+                        )
+                        else -> configs
+                    }
+                }
+
+                sortedConfigs.take(25).forEach { cfg ->
                     val m = vpnStatus.metricsMap[cfg.tag]
                     val isActiveCfg = cfg.tag == vpnStatus.activeTag
                     Card(
@@ -463,6 +448,26 @@ fun UsageTab(
                                     Text(stringResource(R.string.stats_use_btn))
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            if (recentSessions.isNotEmpty()) {
+                Text(stringResource(R.string.stats_history_title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                recentSessions.take(8).forEach { sess ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("${sess.configName} (${sess.protocol})", fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "${sess.server}:${sess.port} · ${sess.avgDelayMs}ms · ↓${formatBytes(sess.rxBytes)} ↑${formatBytes(sess.txBytes)} · ${sess.finalState}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                 }

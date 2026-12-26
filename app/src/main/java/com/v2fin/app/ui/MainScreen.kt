@@ -3,6 +3,22 @@ package com.v2fin.app.ui
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.layout.Box
+import com.v2fin.app.ui.tabs.openExternalUrl
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.Alignment
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.Button
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
@@ -21,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -31,9 +48,11 @@ import com.v2fin.app.core.BypassRegion
 import com.v2fin.app.core.RegionalBypassManager
 import com.v2fin.app.data.AppRepository
 import com.v2fin.app.data.AuthRepository
+import com.v2fin.app.data.TrialStatusOutcome
 import com.v2fin.app.data.local.SmartV2RayDatabase
 import com.v2fin.app.data.local.VpnSessionEntity
 import com.v2fin.app.data.remote.CrashAndDiagnosticUploader
+import com.v2fin.app.data.remote.CardInfoDto
 import com.v2fin.app.data.remote.CryptoAssetDto
 import com.v2fin.app.data.remote.CryptoInvoiceDto
 import com.v2fin.app.data.remote.PlanDto
@@ -99,7 +118,7 @@ fun MainScreen(
             .distinct()
     }
 
-    var currentTab by remember { mutableIntStateOf(0) }
+    var currentTab by rememberSaveable { mutableIntStateOf(0) }
     var usage by remember { mutableStateOf<UsageResponseDto?>(null) }
     var isUsageLoading by remember { mutableStateOf(false) }
     var usageError by remember { mutableStateOf<String?>(null) }
@@ -107,8 +126,14 @@ fun MainScreen(
     var isSubImporting by remember { mutableStateOf(false) }
     var subImportMessage by remember { mutableStateOf<String?>(null) }
     val isSyncing by authRepository.isSyncing.collectAsState()
+    var syncStatusMessage by remember { mutableStateOf<String?>(null) }
+    var syncIsError by remember { mutableStateOf(false) }
     var wallet by remember { mutableStateOf<WalletSummaryDto?>(null) }
     var walletError by remember { mutableStateOf<String?>(null) }
+    var cardInfo by remember { mutableStateOf<CardInfoDto?>(null) }
+    var receiptBusy by remember { mutableStateOf(false) }
+    var receiptFeedback by remember { mutableStateOf<String?>(null) }
+    var receiptIsError by remember { mutableStateOf(false) }
     var plans by remember { mutableStateOf<List<PlanDto>>(emptyList()) }
     var rialPlans by remember { mutableStateOf<List<RialPlanDto>>(emptyList()) }
     var cryptoAssets by remember { mutableStateOf<List<CryptoAssetDto>>(emptyList()) }
@@ -153,6 +178,8 @@ fun MainScreen(
             runCatching { walletApi.getWallet(baseUrl, token) }
                 .onSuccess { wallet = it }
                 .onFailure { walletError = it.message ?: "Failed to load wallet" }
+            runCatching { walletApi.getCardInfo(baseUrl, token) }
+                .onSuccess { cardInfo = it }
             runCatching { walletApi.getRialPlans(baseUrl) }
                 .onSuccess { rialPlans = it }
             runCatching { walletApi.getPlans(baseUrl) }
@@ -232,7 +259,87 @@ fun MainScreen(
             }
         },
     ) { innerPadding ->
-        Box(modifier = Modifier.padding(innerPadding)) {
+        var trialDeadlineMs by remember(authState) { mutableStateOf(repository.loadTrialVerifyDeadlineMs()) }
+        val trialBotUrl = remember(authState) { repository.loadTrialBotUrl() }
+        var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+        LaunchedEffect(trialDeadlineMs) {
+            if (trialDeadlineMs > 0L) {
+                var ticks = 0
+                while (trialDeadlineMs > 0L && System.currentTimeMillis() < trialDeadlineMs + 5_000L) {
+                    nowMs = System.currentTimeMillis()
+                    if (ticks % 3 == 0) {
+                        when (val outcome = authRepository.checkTrialStatus()) {
+                            is TrialStatusOutcome.Verified -> {
+                                trialDeadlineMs = 0L
+                                Toast.makeText(context, outcome.messageFa, Toast.LENGTH_LONG).show()
+                                break
+                            }
+                            is TrialStatusOutcome.SwitchedToExisting -> {
+                                trialDeadlineMs = 0L
+                                Toast.makeText(context, outcome.messageFa, Toast.LENGTH_LONG).show()
+                                // Reconnect VPN so sing-box switches from disabled trial to user's real subscription
+                                onDisconnectClick()
+                                delay(600L)
+                                onConnectClick()
+                                break
+                            }
+                            is TrialStatusOutcome.Revoked -> {
+                                trialDeadlineMs = 0L
+                                onDisconnectClick()
+                                Toast.makeText(context, outcome.messageFa, Toast.LENGTH_LONG).show()
+                                break
+                            }
+                            TrialStatusOutcome.Pending -> Unit
+                        }
+                    }
+                    ticks += 1
+                    delay(1000L)
+                }
+                nowMs = System.currentTimeMillis()
+            }
+        }
+        val trialRemainingSec = ((trialDeadlineMs - nowMs) / 1000L).coerceAtLeast(0L)
+
+        Column(modifier = Modifier.padding(innerPadding)) {
+            if (trialDeadlineMs > 0L && trialBotUrl.isNotBlank() && trialRemainingSec > 0L) {
+                val mins = trialRemainingSec / 60L
+                val secs = trialRemainingSec % 60L
+                val countdown = String.format(Locale.US, "%02d:%02d", mins, secs)
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF2B210B))
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "تایید تست رایگان تا $countdown دیگر",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFFFD54F),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "برای جلوگیری از ابطال اکانت تست، ربات تلگرام را استارت کنید و شماره ایران خود را به اشتراک بگذارید.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFFFECB3)
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Button(
+                            onClick = { openExternalUrl(context, trialBotUrl) },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("تایید شماره در ربات تلگرام", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+            Box(modifier = Modifier.weight(1f)) {
             when (currentTab) {
                 0 -> ConnectTab(
                     state = connState,
@@ -309,6 +416,10 @@ fun MainScreen(
                     cryptoAssets = cryptoAssets,
                     activeInvoice = activeInvoice,
                     referral = referral,
+                    cardInfo = cardInfo,
+                    receiptBusy = receiptBusy,
+                    receiptFeedback = receiptFeedback,
+                    receiptIsError = receiptIsError,
                     errorMessage = walletError,
                     onOpenWebPortal = {
                         scope.launch {
@@ -347,6 +458,36 @@ fun MainScreen(
                                 }
                         }
                     },
+                    onSubmitReceipt = { amountToman, trackingCode, imgBytes, imgName, imgMime ->
+                        if (token.isBlank()) return@WalletTab
+                        receiptBusy = true
+                        receiptFeedback = null
+                        receiptIsError = false
+                        scope.launch {
+                            runCatching {
+                                walletApi.submitReceiptWithImage(
+                                    baseUrl = baseUrl,
+                                    token = token,
+                                    amountToman = amountToman,
+                                    trackingCode = trackingCode,
+                                    imageBytes = imgBytes,
+                                    imageFilename = imgName,
+                                    imageMime = imgMime,
+                                )
+                            }.onSuccess { res ->
+                                receiptIsError = false
+                                receiptFeedback = if (res.ocrStatus == "MATCHED") {
+                                    "رسید #${res.id} با موفقیت تایید اولیه شد و برای تایید نهایی به ادمین ارسال گردید."
+                                } else {
+                                    "رسید #${res.id} ثبت شد و جهت بررسی و تایید نهایی به ادمین ارسال گردید."
+                                }
+                            }.onFailure { err ->
+                                receiptIsError = true
+                                receiptFeedback = err.message ?: "خطا در ارسال یا بررسی رسید"
+                            }
+                            receiptBusy = false
+                        }
+                    }
                 )
 
                 3 -> SettingsTab(
@@ -354,6 +495,9 @@ fun MainScreen(
                     appLanguage = appLanguage,
                     bypassRegion = bypassRegion,
                     diagnosticsEnabled = diagnosticsEnabled,
+                    isSyncing = isSyncing,
+                    syncStatusMessage = syncStatusMessage,
+                    syncIsError = syncIsError,
                     onThemeChange = onThemeChange,
                     onLanguageChange = onLanguageChange,
                     onBypassRegionChange = { region ->
@@ -373,9 +517,24 @@ fun MainScreen(
                         diagnosticsEnabled = enabled
                         CrashAndDiagnosticUploader.setEnabled(context, enabled)
                     },
-                    onSyncNow = onSyncNowClick,
+                    onSyncNow = {
+                        syncStatusMessage = null
+                        syncIsError = false
+                        scope.launch {
+                            val result = authRepository.syncIfNeeded(force = true)
+                            result.onSuccess { bundle ->
+                                syncIsError = false
+                                val count = bundle?.configUris?.size ?: repository.loadConfigs().size
+                                syncStatusMessage = "همگام‌سازی با موفقیت انجام شد ($count کانفیگ دریافت شد)."
+                            }.onFailure { err ->
+                                syncIsError = true
+                                syncStatusMessage = "خطا در همگام‌سازی: ${err.message ?: "اتصال به سرور ناموفق بود"}"
+                            }
+                        }
+                    },
                     onSignOut = onLogoutClick,
                 )
+            }
             }
         }
     }

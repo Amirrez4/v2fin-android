@@ -24,8 +24,8 @@ android {
         applicationId = "com.v2fin.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 8
-        versionName = "2.2.0"
+        versionCode = 10
+        versionName = "2.3.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -33,7 +33,13 @@ android {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
 
-        buildConfigField("String", "APP_VERSION", "\"2.2.0\"")
+        buildConfigField("String", "APP_VERSION", "\"2.3.1\"")
+        val bootstrapKeyHex = (
+            localProps.getProperty("V2FIN_BOOTSTRAP_KEY_HEX")
+                ?: System.getenv("V2FIN_BOOTSTRAP_KEY_HEX")
+                ?: ""
+            ).trim()
+        buildConfigField("String", "BOOTSTRAP_KEY_HEX", "\"$bootstrapKeyHex\"")
     }
 
     signingConfigs {

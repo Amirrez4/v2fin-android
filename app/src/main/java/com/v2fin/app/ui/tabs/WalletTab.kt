@@ -6,8 +6,14 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,6 +40,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.v2fin.app.BuildConfig
 import com.v2fin.app.R
+import com.v2fin.app.data.remote.CardInfoDto
 import com.v2fin.app.data.remote.CryptoAssetDto
 import com.v2fin.app.data.remote.CryptoInvoiceDto
 import com.v2fin.app.data.remote.PlanDto
@@ -55,6 +63,7 @@ import com.v2fin.app.ui.theme.V2FinColors
 import java.text.NumberFormat
 import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WalletTab(
     wallet: WalletSummaryDto?,
@@ -63,15 +72,55 @@ fun WalletTab(
     cryptoAssets: List<CryptoAssetDto>,
     activeInvoice: CryptoInvoiceDto?,
     referral: ReferralSummaryDto?,
+    cardInfo: CardInfoDto? = null,
+    receiptBusy: Boolean = false,
+    receiptFeedback: String? = null,
+    receiptIsError: Boolean = false,
     errorMessage: String? = null,
     onOpenWebPortal: () -> Unit,
     onCreateCryptoInvoice: (asset: String, baseUsdCents: Long) -> Unit,
     onBuyPlan: (planCode: String) -> Unit,
+    onSubmitReceipt: (
+        amountToman: Long,
+        trackingCode: String,
+        imageBytes: ByteArray?,
+        imageFilename: String,
+        imageMime: String
+    ) -> Unit = { _, _, _, _, _ -> },
 ) {
     val context = LocalContext.current
-    var currencyTab by remember { mutableIntStateOf(0) } // 0 = Toman/IRR, 1 = USD/Crypto
+    var currencyTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Toman/IRR, 1 = USD/Crypto
     var selectedAsset by remember(cryptoAssets) { mutableStateOf(cryptoAssets.firstOrNull()?.code ?: "USDT_TON") }
     var usdInput by remember { mutableStateOf("5") }
+    val presetAmounts = remember(cardInfo) {
+        cardInfo?.presetAmountsToman?.takeIf { it.isNotEmpty() }
+            ?: listOf(50_000L, 90_000L, 120_000L, 185_000L, 250_000L, 500_000L)
+    }
+    var selectedPresetToman by remember { mutableStateOf<Long?>(50_000L) }
+    var isCustomAmount by remember { mutableStateOf(false) }
+    var customAmountInput by remember { mutableStateOf("") }
+    var trackingCodeInput by remember { mutableStateOf("") }
+    var selectedImageBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var selectedImageName by remember { mutableStateOf("") }
+    var selectedImageMime by remember { mutableStateOf("image/jpeg") }
+
+    val receiptPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            runCatching {
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                val mime = context.contentResolver.getType(uri) ?: "image/jpeg"
+                if (bytes != null && bytes.isNotEmpty()) {
+                    selectedImageBytes = bytes
+                    selectedImageMime = mime
+                    selectedImageName = uri.lastPathSegment?.substringAfterLast('/') ?: "receipt.jpg"
+                }
+            }.onFailure {
+                Toast.makeText(context, "خطا در خواندن تصویر رسید", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
     val botUsername = BuildConfig.TELEGRAM_BOT_USERNAME.ifBlank { "v2Fin_bot" }.trimStart('@')
     val nf = remember { NumberFormat.getIntegerInstance(Locale.US) }
 
@@ -147,6 +196,172 @@ fun WalletTab(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+            }
+
+            // === CARD-TO-CARD TOP-UP WITH GEMINI OCR PRE-CHECK ===
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "شارژ کیف‌پول (کارت‌به‌کارت + بررسی هوشمند رسید)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    if (cardInfo != null && cardInfo.configured && cardInfo.cardNumber.isNotBlank()) {
+                        val formattedCard = cardInfo.cardNumber.filter { it.isDigit() }
+                            .chunked(4).joinToString(" - ")
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant
+                            ),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = formattedCard,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                )
+                                Text(
+                                    text = "${cardInfo.cardBank} · ${cardInfo.cardHolder}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                OutlinedButton(
+                                    onClick = {
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        cm.setPrimaryClip(ClipData.newPlainText("card", cardInfo.cardNumber))
+                                        Toast.makeText(context, "شماره کارت کپی شد", Toast.LENGTH_SHORT).show()
+                                    }
+                                ) {
+                                    Text("کپی شماره کارت")
+                                }
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "انتخاب مبلغ شارژ (تومان):",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        presetAmounts.forEach { amt ->
+                            FilterChip(
+                                selected = !isCustomAmount && selectedPresetToman == amt,
+                                onClick = {
+                                    isCustomAmount = false
+                                    selectedPresetToman = amt
+                                },
+                                label = { Text("${nf.format(amt)} T") },
+                            )
+                        }
+                        FilterChip(
+                            selected = isCustomAmount,
+                            onClick = {
+                                isCustomAmount = true
+                                selectedPresetToman = null
+                            },
+                            label = { Text("مبلغ دلخواه") },
+                        )
+                    }
+
+                    if (isCustomAmount) {
+                        OutlinedTextField(
+                            value = customAmountInput,
+                            onValueChange = { raw -> customAmountInput = raw.filter { it.isDigit() } },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("مبلغ دلخواه (تومان)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = trackingCodeInput,
+                        onValueChange = { trackingCodeInput = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("شماره پیگیری (اختیاری - خوانده‌شده از رسید)") },
+                        singleLine = true,
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedButton(
+                            onClick = { receiptPicker.launch("image/*") },
+                            enabled = !receiptBusy,
+                        ) {
+                            Text(if (selectedImageBytes == null) "انتخاب تصویر رسید" else "تغییر تصویر رسید")
+                        }
+                        if (selectedImageName.isNotBlank()) {
+                            Text(
+                                text = selectedImageName,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = V2FinColors.Emerald,
+                            )
+                        }
+                    }
+
+                    val effectiveAmount = if (isCustomAmount) {
+                        customAmountInput.toLongOrNull() ?: 0L
+                    } else {
+                        selectedPresetToman ?: 0L
+                    }
+
+                    Button(
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !receiptBusy && effectiveAmount > 0L && selectedImageBytes != null,
+                        onClick = {
+                            onSubmitReceipt(
+                                effectiveAmount,
+                                trackingCodeInput,
+                                selectedImageBytes,
+                                selectedImageName,
+                                selectedImageMime
+                            )
+                        },
+                    ) {
+                        Text(if (receiptBusy) "در حال بررسی هوشمند رسید..." else "ارسال و بررسی رسید")
+                    }
+
+                    if (!receiptFeedback.isNullOrBlank()) {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (receiptIsError) {
+                                    MaterialTheme.colorScheme.errorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                }
+                            ),
+                        ) {
+                            Text(
+                                text = receiptFeedback,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (receiptIsError) {
+                                    MaterialTheme.colorScheme.onErrorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                },
+                                modifier = Modifier.padding(10.dp),
+                            )
+                        }
+                    }
                 }
             }
 

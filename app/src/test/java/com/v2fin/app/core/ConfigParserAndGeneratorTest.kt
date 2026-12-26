@@ -224,4 +224,126 @@ class ConfigParserAndGeneratorTest {
         assertTrue(directDnsSuffixes.contains("edge.tarazyar.top"))
         assertFalse(directDnsSuffixes.contains("tarazyar.top"))
     }
+
+    @Test
+    @Suppress("UNCHECKED_CAST")
+    fun parsesHysteria2NormalAndPortHoppingMportVariants() {
+        val sampleText = """
+            hysteria2://hy2pass@13.140.95.158:9443?insecure=1&obfs=salamander&obfs-password=s1&alpn=h3#HY2-Single
+            hysteria2://hy2pass@13.140.95.158:9443?insecure=1&obfs=salamander&obfs-password=s1&mport=25000-35000&alpn=h3#HY2-Hop-Default
+            hy2://hy2pass@[2a13:7c00:9:16:f816:3eff:fec1:acf6]:9443?insecure=1&mport=25000-35000,40000-41000&hop_interval=45s#HY2-IPv6-Hop
+            hy2://hy2pass@13.140.95.158:9443?mport=bad-range&hop=20#HY2-Invalid-Mport
+        """.trimIndent()
+
+        val configs = ConfigParser.parseBulkText(sampleText)
+        assertEquals(4, configs.size)
+
+        // 1. Standard single-port Hysteria2
+        val single = configs[0]
+        assertEquals(9443, single.port)
+        assertEquals(9443, single.singBoxOutboundJson["server_port"])
+        assertFalse(single.singBoxOutboundJson.containsKey("server_ports"))
+        assertFalse(single.singBoxOutboundJson.containsKey("hop_interval"))
+
+        // 2. Port-hopping with mport=25000-35000 -> colon format, server_port omitted, default hop_interval 30s
+        val hop = configs[1]
+        assertEquals(9443, hop.port)
+        assertFalse(hop.singBoxOutboundJson.containsKey("server_port"))
+        assertEquals(listOf("25000:35000"), hop.singBoxOutboundJson["server_ports"] as List<String>)
+        assertEquals("30s", hop.singBoxOutboundJson["hop_interval"])
+
+        // 3. IPv6 + multi-range mport + explicit hop_interval
+        val hopV6 = configs[2]
+        assertEquals("2a13:7c00:9:16:f816:3eff:fec1:acf6", hopV6.server)
+        assertEquals("2a13:7c00:9:16:f816:3eff:fec1:acf6", hopV6.singBoxOutboundJson["server"])
+        assertFalse(hopV6.singBoxOutboundJson.containsKey("server_port"))
+        assertEquals(listOf("25000:35000", "40000:41000"), hopV6.singBoxOutboundJson["server_ports"] as List<String>)
+        assertEquals("45s", hopV6.singBoxOutboundJson["hop_interval"])
+
+        // 4. Invalid mport cleanly falls back to single server_port
+        val invalid = configs[3]
+        assertEquals(9443, invalid.singBoxOutboundJson["server_port"])
+        assertFalse(invalid.singBoxOutboundJson.containsKey("server_ports"))
+
+        // Verify sing-box JSON generation preserves server_ports and hop_interval without server_port
+        val tempRulesDir = File(System.getProperty("java.io.tmpdir"), "smartv2ray_test_hy2").apply { mkdirs() }
+        val mainJson = SingBoxConfigGenerator.generateConfigJson(
+            configs = configs,
+            initialTag = hop.tag,
+            rulesDir = tempRulesDir,
+            iranGeoBypassEnabled = true,
+            forceDisableRuleSets = true
+        )
+        val outbounds = JsonParser.parseString(mainJson).asJsonObject.getAsJsonArray("outbounds")
+        val hopOut = outbounds.first { it.asJsonObject.get("tag").asString == hop.tag }.asJsonObject
+        assertFalse(hopOut.has("server_port"))
+        assertEquals("25000:35000", hopOut.getAsJsonArray("server_ports")[0].asString)
+        assertEquals("30s", hopOut.get("hop_interval").asString)
+    }
+
+    @Test
+    fun generatesValidXraySidecarForXhttpReality6443AndXhttpTls5443() {
+        val extraEncoded = "%7B%22xPaddingBytes%22%3A%22100-1000%22%2C%22xmux%22%3A%7B%22maxConcurrency%22%3A%2216-32%22%7D%7D"
+        val sampleText = """
+            vless://550e8400-e29b-41d4-a716-446655440000@13.140.95.158:6443?security=reality&type=xhttp&mode=stream-one&path=%2Fxh&extra=$extraEncoded&sni=pypi.org&fp=chrome&pbk=pubKeyABC&sid=12ab&spx=%2F#XHTTP
+            vless://550e8400-e29b-41d4-a716-446655440001@13.140.95.158:5443?security=tls&type=xhttp&mode=stream-up&path=%2Fxtls&extra=$extraEncoded&fp=randomized&alpn=h2%2Chttp%2F1.1&insecure=1#VLESS-XHTTP-TLS
+            vless://550e8400-e29b-41d4-a716-446655440002@13.140.95.158:5443?security=tls&type=xhttp&mode=packet-up&path=%2Fxpkt&sni=13.140.95.158&fp=chrome#VLESS-XHTTP-PacketUp
+        """.trimIndent()
+
+        val configs = ConfigParser.parseBulkText(sampleText)
+        assertEquals(3, configs.size)
+
+        val sidecarJson = XraySidecarManager.generateSidecarConfigJson(configs)
+        val root = JsonParser.parseString(sidecarJson).asJsonObject
+        val outbounds = root.getAsJsonArray("outbounds")
+        assertEquals(3, outbounds.size())
+
+        // 1. XHTTP Reality (6443, stream-one, pypi.org, chrome, extra xPaddingBytes + xmux)
+        val realityStream = outbounds[0].asJsonObject.getAsJsonObject("streamSettings")
+        assertEquals("xhttp", realityStream.get("network").asString)
+        assertEquals("reality", realityStream.get("security").asString)
+        val realityXhttp = realityStream.getAsJsonObject("xhttpSettings")
+        assertEquals("stream-one", realityXhttp.get("mode").asString)
+        assertEquals("100-1000", realityXhttp.getAsJsonObject("extra").get("xPaddingBytes").asString)
+        assertEquals(
+            "16-32",
+            realityXhttp.getAsJsonObject("extra").getAsJsonObject("xmux").get("maxConcurrency").asString
+        )
+        val realitySettings = realityStream.getAsJsonObject("realitySettings")
+        assertEquals("pypi.org", realitySettings.get("serverName").asString)
+        assertEquals("chrome", realitySettings.get("fingerprint").asString)
+
+        // 2. VLESS-XHTTP-TLS (5443, stream-up, randomized fp, no raw IP SNI)
+        val tlsStream = outbounds[1].asJsonObject.getAsJsonObject("streamSettings")
+        assertEquals("tls", tlsStream.get("security").asString)
+        assertEquals("stream-up", tlsStream.getAsJsonObject("xhttpSettings").get("mode").asString)
+        val tlsSettings = tlsStream.getAsJsonObject("tlsSettings")
+        assertFalse(tlsSettings.has("serverName"))
+        assertEquals("randomized", tlsSettings.get("fingerprint").asString)
+        assertEquals(true, tlsSettings.get("allowInsecure").asBoolean)
+
+        // 3. Explicit raw-IP SNI on TLS is also omitted and packet-up mode is preserved
+        val pktStream = outbounds[2].asJsonObject.getAsJsonObject("streamSettings")
+        assertEquals("packet-up", pktStream.getAsJsonObject("xhttpSettings").get("mode").asString)
+        assertFalse(pktStream.getAsJsonObject("tlsSettings").has("serverName"))
+    }
+
+    @Test
+    fun preservesIpv4SanServerNameForIpv6XhttpTlsEndpoint() {
+        val uri = "vless://550e8400-e29b-41d4-a716-446655440003@[2a13:7c00:9:16:f816:3eff:fec1:acf6]:5443" +
+            "?alpn=h2%2Chttp%2F1.1&extra=%7B%22mode%22%3A%22stream-up%22%2C%22xPaddingBytes%22%3A%22100-1000%22%7D" +
+            "&fp=chrome&mode=stream-up&path=%2F336d12cae9&security=tls&sni=13.140.95.158&type=xhttp#VLESS-XHTTP-TLS-V6"
+        val configs = ConfigParser.parseBulkText(uri)
+        assertEquals(1, configs.size)
+
+        val sidecarJson = XraySidecarManager.generateSidecarConfigJson(configs)
+        val root = JsonParser.parseString(sidecarJson).asJsonObject
+        val outbounds = root.getAsJsonArray("outbounds")
+        assertEquals(1, outbounds.size())
+        val tlsSettings = outbounds[0].asJsonObject
+            .getAsJsonObject("streamSettings")
+            .getAsJsonObject("tlsSettings")
+        assertEquals("13.140.95.158", tlsSettings.get("serverName").asString)
+        assertEquals("chrome", tlsSettings.get("fingerprint").asString)
+    }
 }

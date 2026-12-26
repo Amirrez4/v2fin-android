@@ -106,9 +106,31 @@ data class UsageResponseDto(
     @SerializedName("days") val days: List<DailyUsageDto> = emptyList(),
 )
 
+data class CardInfoDto(
+    @SerializedName("configured") val configured: Boolean = false,
+    @SerializedName("card_number") val cardNumber: String = "",
+    @SerializedName("card_holder") val cardHolder: String = "",
+    @SerializedName("card_bank") val cardBank: String = "",
+    @SerializedName("usd_to_irr_rate") val usdToIrrRate: Long = 800_000L,
+    @SerializedName("preset_amounts_toman") val presetAmountsToman: List<Long> = listOf(
+        50_000L, 90_000L, 120_000L, 185_000L, 250_000L, 500_000L
+    ),
+    @SerializedName("min_custom_amount_toman") val minCustomAmountToman: Long = 20_000L,
+    @SerializedName("max_custom_amount_toman") val maxCustomAmountToman: Long = 50_000_000L,
+    @SerializedName("ocr_enabled") val ocrEnabled: Boolean = true,
+)
+
 data class ReceiptResultDto(
     @SerializedName("id") val id: Int = 0,
+    @SerializedName("amount_irr") val amountIrr: Long = 0L,
+    @SerializedName("amount_toman") val amountToman: Long = 0L,
+    @SerializedName("tracking_code") val trackingCode: String = "",
     @SerializedName("status") val status: String = "pending",
+    @SerializedName("ocr_status") val ocrStatus: String = "SKIPPED",
+    @SerializedName("ocr_detected_amount_toman") val ocrDetectedAmountToman: Long? = null,
+    @SerializedName("ocr_confidence") val ocrConfidence: Double = 0.0,
+    @SerializedName("ocr_summary") val ocrSummary: String = "",
+    @SerializedName("created_at") val createdAt: Long = 0L,
 )
 
 class WalletApiClient(
@@ -186,21 +208,55 @@ class WalletApiClient(
             execute(req, CryptoInvoiceDto::class.java)
         }
 
+    suspend fun getCardInfo(baseUrl: String, token: String): CardInfoDto = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url("${base(baseUrl)}/api/v1/wallet/card-info")
+            .header("Authorization", "Bearer $token")
+            .get()
+            .build()
+        execute(req, CardInfoDto::class.java)
+    }
+
     suspend fun submitReceipt(
         baseUrl: String,
         token: String,
         amountIrr: Long,
         trackingCode: String,
+    ): ReceiptResultDto = submitReceiptWithImage(
+        baseUrl = baseUrl,
+        token = token,
+        amountToman = amountIrr / 10L,
+        trackingCode = trackingCode,
+        imageBytes = null,
+        imageFilename = "receipt.jpg",
+        imageMime = "image/jpeg"
+    )
+
+    suspend fun submitReceiptWithImage(
+        baseUrl: String,
+        token: String,
+        amountToman: Long,
+        trackingCode: String,
+        imageBytes: ByteArray?,
+        imageFilename: String = "receipt.jpg",
+        imageMime: String = "image/jpeg",
     ): ReceiptResultDto = withContext(Dispatchers.IO) {
-        val body = MultipartBody.Builder()
+        val multipart = MultipartBody.Builder()
             .setType(MultipartBody.FORM)
-            .addFormDataPart("amount_irr", amountIrr.toString())
-            .addFormDataPart("tracking_code", trackingCode)
-            .build()
+            .addFormDataPart("amount_toman", amountToman.toString())
+            .addFormDataPart("tracking_code", trackingCode.trim())
+        if (imageBytes != null && imageBytes.isNotEmpty()) {
+            val mediaType = imageMime.ifBlank { "image/jpeg" }.toMediaType()
+            multipart.addFormDataPart(
+                "image",
+                imageFilename.ifBlank { "receipt.jpg" },
+                imageBytes.toRequestBody(mediaType)
+            )
+        }
         val req = Request.Builder()
             .url("${base(baseUrl)}/api/v1/wallet/receipts")
             .header("Authorization", "Bearer $token")
-            .post(body)
+            .post(multipart.build())
             .build()
         execute(req, ReceiptResultDto::class.java)
     }
@@ -246,7 +302,12 @@ class WalletApiClient(
     private fun <T> execute(request: Request, clazz: Class<T>): T {
         http.newCall(request).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: $raw")
+            if (!resp.isSuccessful) {
+                val detail = runCatching {
+                    com.google.gson.JsonParser.parseString(raw).asJsonObject.get("detail")?.asString
+                }.getOrNull()
+                throw IOException(detail?.takeIf { it.isNotBlank() } ?: "HTTP ${resp.code}: $raw")
+            }
             return gson.fromJson(raw, clazz)
         }
     }
