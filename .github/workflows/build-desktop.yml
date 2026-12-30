@@ -26,17 +26,20 @@ jobs:
         include:
           - os: ubuntu-latest
             platform_id: linux-x86_64
-            pyinstaller_args: "--onefile --name v2fin-desktop --add-data v2fin_desktop/ui:v2fin_desktop/ui"
+            add_data_sep: ":"
+            extra_flags: "--onefile --name v2fin-desktop"
             output_file: "v2fin-desktop-v2.3.2-linux-x86_64"
             raw_output: "dist/v2fin-desktop"
           - os: windows-latest
             platform_id: windows-x64
-            pyinstaller_args: "--onefile --windowed --name V2Fin-Desktop --add-data v2fin_desktop/ui;v2fin_desktop/ui"
+            add_data_sep: ";"
+            extra_flags: "--onefile --windowed --name V2Fin-Desktop"
             output_file: "V2Fin-Desktop-v2.3.2-windows-x64.exe"
             raw_output: "dist/V2Fin-Desktop.exe"
           - os: macos-latest
             platform_id: macos-arm64
-            pyinstaller_args: "--windowed --name V2Fin-Desktop --osx-bundle-identifier com.v2fin.desktop --add-data v2fin_desktop/ui:v2fin_desktop/ui"
+            add_data_sep: ":"
+            extra_flags: "--windowed --name V2Fin-Desktop --osx-bundle-identifier com.v2fin.desktop"
             output_file: "V2Fin-Desktop-v2.3.2-macos-arm64.zip"
             raw_output: "dist/V2Fin-Desktop.app"
 
@@ -79,7 +82,8 @@ jobs:
         shell: bash
         run: |
           pyinstaller --noconfirm --clean \
-            ${{ matrix.pyinstaller_args }} \
+            ${{ matrix.extra_flags }} \
+            --add-data "v2fin_desktop/ui${{ matrix.add_data_sep }}v2fin_desktop/ui" \
             --hidden-import "socksio" \
             --hidden-import "v2fin_desktop._build_config" \
             main.py
