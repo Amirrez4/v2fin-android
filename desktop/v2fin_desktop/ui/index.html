@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>V2Fin Desktop</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body class="theme-dark">
+  <div id="toast" class="toast hidden"></div>
+
+  <!-- LOGIN VIEW -->
+  <div id="login-view" class="login-shell hidden">
+    <div class="login-card">
+      <div class="brand-badge">V2</div>
+      <h1>V2Fin Desktop</h1>
+      <p class="subtitle">اتصال هوشمند، سریع و بدون نیاز به تنظیمات دستی روی ویندوز و لینوکس</p>
+
+      <div id="login-error" class="alert alert-error hidden"></div>
+
+      <div id="login-form-area">
+        <div class="field">
+          <label for="inp-user">نام کاربری</label>
+          <input id="inp-user" type="text" placeholder="نام کاربری خود را وارد کنید" autocomplete="username" />
+        </div>
+        <div class="field">
+          <label for="inp-pass">رمز عبور</label>
+          <input id="inp-pass" type="password" placeholder="رمز عبور" autocomplete="current-password" />
+        </div>
+        <button id="btn-login" class="btn btn-primary full">ورود با نام کاربری</button>
+
+        <div class="divider"><span>یا</span></div>
+
+        <button id="btn-tg-login" class="btn btn-telegram full">ورود سریع با تلگرام (@v2Fin_bot)</button>
+
+        <button id="btn-trial-start" class="btn btn-outline-emerald full" style="margin-top:10px;">
+          🎁 دریافت تست رایگان ۱ روزه (۵۰۰ مگابایت)
+        </button>
+        <p class="hint-text">پس از فعال‌سازی تست، ۵ دقیقه فرصت دارید شماره ایران خود را در ربات تلگرام تایید کنید.</p>
+      </div>
+
+      <div id="tg-pending-area" class="hidden" style="text-align:center;">
+        <div class="spinner"></div>
+        <h3>در انتظار تایید در تلگرام...</h3>
+        <p class="hint-text">در ربات @v2Fin_bot دکمه Start را بزنید تا حساب شما به صورت خودکار متصل شود.</p>
+        <button id="btn-tg-reopen" class="btn btn-primary full" style="margin-top:12px;">باز کردن مجدد ربات تلگرام</button>
+        <button id="btn-tg-cancel" class="btn btn-ghost full" style="margin-top:8px;">انصراف</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MAIN DESKTOP APP VIEW -->
+  <div id="app-view" class="app-shell hidden">
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-badge sm">V2</div>
+        <div>
+          <div class="brand-title">V2Fin</div>
+          <div id="sidebar-version" class="brand-sub">v2.3.0</div>
+        </div>
+      </div>
+
+      <nav class="nav-list">
+        <button class="nav-item active" data-tab="connect">⚡ اتصال هوشمند</button>
+        <button class="nav-item" data-tab="configs">🌐 سرورها و مصرف</button>
+        <button class="nav-item" data-tab="wallet">💳 کیف‌پول و بسته‌ها</button>
+        <button class="nav-item" data-tab="settings">⚙️ تنظیمات</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div id="sidebar-user" class="user-pill">کاربر</div>
+        <button id="btn-logout" class="btn btn-ghost sm full">خروج از حساب</button>
+      </div>
+    </aside>
+
+    <main class="main-content">
+      <!-- 5-Minute Trial Verification Countdown Banner -->
+      <div id="trial-banner" class="trial-banner hidden">
+        <div>
+          <div id="trial-banner-title" class="trial-title">تایید تست رایگان تا 05:00 دیگر</div>
+          <div class="trial-desc">برای جلوگیری از ابطال اکانت تست، ربات تلگرام را استارت کنید و شماره ایران خود را به اشتراک بگذارید.</div>
+        </div>
+        <button id="btn-trial-verify" class="btn btn-warning">تایید شماره در ربات تلگرام</button>
+      </div>
+
+      <!-- TAB: CONNECT -->
+      <section id="tab-connect" class="tab-panel active">
+        <div class="connect-hero">
+          <div id="conn-badge" class="status-pill disconnected">قطع</div>
+          <button id="btn-power" class="power-ring" aria-label="اتصال یا قطع VPN">
+            <span class="power-icon">⏻</span>
+            <span id="power-label" class="power-label">اتصال</span>
+          </button>
+          <div id="conn-timer" class="conn-timer">00:00:00</div>
+          <div id="active-server-line" class="active-server">سرور انتخابی: خودکار (هوشمند)</div>
+          <div id="proxy-note" class="proxy-note"></div>
+          <button id="btn-connect-fastest" class="btn btn-outline-emerald" style="margin-top:14px;min-width:290px;">
+            ⚡ تست دقیق همه کانفیگ‌ها و اتصال به سریع‌ترین
+          </button>
+          <div id="vpn-error" class="alert alert-error hidden" style="max-width:480px;margin-top:12px;"></div>
+        </div>
+
+        <div class="quick-cards">
+          <div class="mini-card">
+            <div class="mini-label">هسته sing-box</div>
+            <div id="sb-status-text" class="mini-val">در حال بررسی...</div>
+          </div>
+          <div class="mini-card">
+            <div class="mini-label">پورت‌های محلی</div>
+            <div id="ports-text" class="mini-val ltr">SOCKS 10808 · HTTP 10809</div>
+          </div>
+          <div class="mini-card">
+            <div class="mini-label">تعداد سرورها</div>
+            <div id="configs-count-text" class="mini-val">0</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: CONFIGS & USAGE -->
+      <section id="tab-configs" class="tab-panel">
+        <div class="panel-header">
+          <h2>سرورها و وضعیت اشتراک</h2>
+          <div class="row gap-8">
+            <button id="btn-ping-all" class="btn btn-outline-emerald sm">⚡ تست پینگ همه</button>
+            <button id="btn-sync-top" class="btn btn-primary sm">🔄 همگام‌سازی</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="row between">
+            <div>
+              <div class="mini-label">حجم مصرفی</div>
+              <div id="usage-text" class="big-stat">—</div>
+            </div>
+            <div style="text-align:left;">
+              <div class="mini-label">تاریخ انقضا</div>
+              <div id="expiry-text" class="big-stat">—</div>
+            </div>
+          </div>
+          <div class="progress-track"><div id="usage-bar" class="progress-fill" style="width:0%"></div></div>
+        </div>
+
+        <div class="row between" style="margin-top:16px;margin-bottom:10px;">
+          <h3>سرورهای در دسترس</h3>
+          <div class="row gap-8">
+            <button id="sort-ping" class="chip active">مرتب‌سازی: پینگ</button>
+            <button id="sort-name" class="chip">مرتب‌سازی: نام</button>
+          </div>
+        </div>
+
+        <div id="configs-list" class="configs-list"></div>
+      </section>
+
+      <!-- TAB: WALLET & DYNAMIC PLANS -->
+      <section id="tab-wallet" class="tab-panel">
+        <div class="panel-header">
+          <h2>کیف‌پول و خرید مستقیم بسته</h2>
+          <button id="btn-wallet-refresh" class="btn btn-ghost sm">🔄 بروزرسانی</button>
+        </div>
+
+        <div class="card balance-card">
+          <div class="mini-label">موجودی کیف‌پول تومانی</div>
+          <div id="wallet-balance" class="balance-amount">0 تومان</div>
+        </div>
+
+        <div class="card" style="margin-top:14px;">
+          <h3>شارژ کارت‌به‌کارت (بررسی هوشمند رسید با OCR)</h3>
+          <div id="card-box" class="card-info-box hidden">
+            <div id="card-number" class="card-num ltr"></div>
+            <div id="card-holder" class="hint-text"></div>
+            <button id="btn-copy-card" class="btn btn-outline-emerald sm" style="margin-top:8px;">کپی شماره کارت</button>
+          </div>
+
+          <div class="mini-label" style="margin-top:12px;">انتخاب مبلغ شارژ (تومان):</div>
+          <div id="preset-amounts" class="chips-wrap"></div>
+
+          <div class="grid-2" style="margin-top:10px;">
+            <div class="field">
+              <label for="inp-custom-amount">مبلغ دلخواه (تومان)</label>
+              <input id="inp-custom-amount" type="number" placeholder="مثلاً 150000" />
+            </div>
+            <div class="field">
+              <label for="inp-tracking">کد پیگیری (اختیاری)</label>
+              <input id="inp-tracking" type="text" placeholder="شماره پیگیری تراکنش" />
+            </div>
+          </div>
+
+          <div class="row gap-8" style="margin-top:8px;align-items:center;">
+            <input id="inp-receipt-file" type="file" accept="image/*" />
+            <button id="btn-submit-receipt" class="btn btn-primary">ارسال رسید برای بررسی</button>
+          </div>
+          <div id="receipt-feedback" class="alert hidden" style="margin-top:10px;"></div>
+        </div>
+
+        <h3 style="margin-top:18px;margin-bottom:10px;">بسته‌های اینترنتی (خرید مستقیم از کیف‌پول)</h3>
+        <div id="rial-plans-list" class="plans-grid"></div>
+      </section>
+
+      <!-- TAB: SETTINGS -->
+      <section id="tab-settings" class="tab-panel">
+        <div class="panel-header">
+          <h2>تنظیمات دسکتاپ</h2>
+        </div>
+
+        <div class="card stack-12">
+          <div class="row between">
+            <div>
+              <strong>همگام‌سازی سرورها (Sync Configs Now)</strong>
+              <div class="hint-text">دریافت آخرین لیست کانفیگ‌ها و وضعیت اشتراک از سرور</div>
+            </div>
+            <button id="btn-sync-settings" class="btn btn-primary">همگام‌سازی الان</button>
+          </div>
+          <div id="sync-feedback" class="alert hidden"></div>
+        </div>
+
+        <div class="card stack-12" style="margin-top:12px;">
+          <div class="row between">
+            <div>
+              <strong>هسته sing-box (ویندوز / لینوکس)</strong>
+              <div id="settings-sb-path" class="hint-text ltr">بررسی نشده</div>
+            </div>
+            <button id="btn-download-sb" class="btn btn-outline-emerald">دانلود خودکار sing-box</button>
+          </div>
+        </div>
+
+        <div class="card stack-12" style="margin-top:12px;">
+          <label class="toggle-row">
+            <span>تنظیم خودکار System Proxy هنگام اتصال</span>
+            <input id="chk-sysproxy" type="checkbox" checked />
+          </label>
+          <label class="toggle-row">
+            <span>عبور مستقیم دامنه‌های ایرانی (.ir) بدون VPN</span>
+            <input id="chk-iranbypass" type="checkbox" checked />
+          </label>
+          <label class="toggle-row">
+            <span>حالت روشن (Light Theme)</span>
+            <input id="chk-light" type="checkbox" />
+          </label>
+          <div class="field">
+            <label for="inp-api-url">آدرس سرور API</label>
+            <input id="inp-api-url" type="text" class="ltr" />
+          </div>
+          <div class="field">
+            <label for="inp-bs-key">کلید بوت‌استرپ گیت‌هاب (اختیاری - ۶۴ کاراکتر هگز)</label>
+            <input id="inp-bs-key" type="password" class="ltr" placeholder="V2FIN_BOOTSTRAP_KEY_HEX" />
+          </div>
+          <button id="btn-save-settings" class="btn btn-primary">ذخیره تنظیمات</button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
