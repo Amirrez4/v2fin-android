@@ -23,6 +23,10 @@ object SingBoxConfigGenerator {
     private fun sanitizeOutboundForSingBox(raw: Map<String, Any>, tag: String): MutableMap<String, Any> {
         val out = raw.toMutableMap()
         out["tag"] = tag
+        out.remove("encryption")
+        out.remove("tcp_header_type")
+        out.remove("tcp_host")
+        out.remove("tcp_path")
 
         val tls = (out["tls"] as? Map<String, Any>)?.toMutableMap()
         if (tls != null) {
@@ -57,7 +61,7 @@ object SingBoxConfigGenerator {
                 suffix++
             }
 
-            if (XraySidecarManager.isXhttpConfig(cfg)) {
+            if (XraySidecarManager.needsXraySidecar(cfg)) {
                 val sidecarPort = resolvedXhttpPorts[tag]
                 if (sidecarPort != null) {
                     proxyTags.add(tag)

@@ -202,7 +202,7 @@ class BackgroundProbeWorker(
             // Graceful fallback when libxray.so is absent: omit xhttp from sing-box if other protocols exist
             val resolvedXhttpPorts = if (xrayResult.success) xrayResult.portMap else emptyMap()
             val configsToProbe = if (resolvedXhttpPorts.isEmpty()) {
-                configs.filterNot { XraySidecarManager.isXhttpConfig(it) }
+                configs.filterNot { XraySidecarManager.needsXraySidecar(it) }
             } else {
                 configs
             }

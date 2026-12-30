@@ -55,7 +55,14 @@ class XraySidecarManager(
             return type == "xhttp" || type == "splithttp"
         }
 
-        fun hasXhttpConfigs(configs: List<ProxyConfig>): Boolean = configs.any { isXhttpConfig(it) }
+        fun isVlessEncryptedConfig(config: ProxyConfig): Boolean {
+            val enc = (config.singBoxOutboundJson["encryption"] as? String)?.trim().orEmpty()
+            return enc.isNotEmpty() && !enc.equals("none", ignoreCase = true)
+        }
+
+        fun needsXraySidecar(config: ProxyConfig): Boolean = isXhttpConfig(config) || isVlessEncryptedConfig(config)
+
+        fun hasXhttpConfigs(configs: List<ProxyConfig>): Boolean = configs.any { needsXraySidecar(it) }
 
         fun assignPorts(
             configs: List<ProxyConfig>,
@@ -71,7 +78,7 @@ class XraySidecarManager(
                     tag = "${cfg.tag}_$suffix"
                     suffix++
                 }
-                if (isXhttpConfig(cfg)) {
+                if (needsXraySidecar(cfg)) {
                     result[tag] = nextPort
                     nextPort++
                 }
@@ -96,7 +103,7 @@ class XraySidecarManager(
                     tag = "${cfg.tag}_$suffix"
                     suffix++
                 }
-                if (!isXhttpConfig(cfg)) return@forEachIndexed
+                if (!needsXraySidecar(cfg)) return@forEachIndexed
 
                 val localPort = nextPort++
                 val inboundTag = "in_$tag"
@@ -149,10 +156,14 @@ class XraySidecarManager(
             val settings: Map<String, Any> = when (protocol) {
                 "vless" -> {
                     val uuid = sb["uuid"] as? String ?: return null
+                    val encryption = (sb["encryption"] as? String)?.trim()?.takeIf { it.isNotBlank() } ?: "none"
                     val user = mutableMapOf<String, Any>(
                         "id" to uuid,
-                        "encryption" to "none"
+                        "encryption" to encryption
                     )
+                    (sb["flow"] as? String)?.trim()?.takeIf { it.isNotBlank() && encryption.equals("none", ignoreCase = true) }?.let {
+                        user["flow"] = it
+                    }
                     mapOf(
                         "vnext" to listOf(
                             mapOf(
@@ -199,43 +210,69 @@ class XraySidecarManager(
             }
 
             val transport = sb["transport"] as? Map<String, Any> ?: emptyMap()
-            val normalizedMode = when ((transport["mode"] as? String)?.trim()?.lowercase()) {
-                "auto", "packet-up", "stream-up", "stream-one" -> (transport["mode"] as String).trim().lowercase()
-                else -> "auto"
-            }
-            val xhttpSettings = mutableMapOf<String, Any>(
-                "path" to ((transport["path"] as? String)?.takeIf { it.isNotBlank() } ?: "/"),
-                "mode" to normalizedMode
-            )
-            (transport["host"] as? String)?.takeIf { it.isNotBlank() }?.let {
-                xhttpSettings["host"] = it
-            }
-            when (val extraRaw = transport["extra"]) {
-                is String -> {
-                    if (extraRaw.isNotBlank()) {
-                        try {
-                            val parsedExtra = JsonParser.parseString(extraRaw)
+            val transportType = (transport["type"] as? String)?.trim()?.lowercase().orEmpty()
+            val streamSettings = mutableMapOf<String, Any>()
+            if (transportType == "xhttp" || transportType == "splithttp") {
+                val normalizedMode = when ((transport["mode"] as? String)?.trim()?.lowercase()) {
+                    "auto", "packet-up", "stream-up", "stream-one" -> (transport["mode"] as String).trim().lowercase()
+                    else -> "auto"
+                }
+                val xhttpSettings = mutableMapOf<String, Any>(
+                    "path" to ((transport["path"] as? String)?.takeIf { it.isNotBlank() } ?: "/"),
+                    "mode" to normalizedMode
+                )
+                (transport["host"] as? String)?.takeIf { it.isNotBlank() }?.let {
+                    xhttpSettings["host"] = it
+                }
+                when (val extraRaw = transport["extra"]) {
+                    is String -> {
+                        if (extraRaw.isNotBlank()) {
+                            try {
+                                val parsedExtra = JsonParser.parseString(extraRaw)
+                                if (parsedExtra.isJsonObject) {
+                                    xhttpSettings["extra"] = parsedExtra
+                                }
+                            } catch (_: Exception) {
+                            }
+                        }
+                    }
+                    is Map<*, *> -> {
+                        if (extraRaw.isNotEmpty()) {
+                            val parsedExtra = gson.toJsonTree(extraRaw)
                             if (parsedExtra.isJsonObject) {
                                 xhttpSettings["extra"] = parsedExtra
                             }
-                        } catch (_: Exception) {
                         }
                     }
                 }
-                is Map<*, *> -> {
-                    if (extraRaw.isNotEmpty()) {
-                        val parsedExtra = gson.toJsonTree(extraRaw)
-                        if (parsedExtra.isJsonObject) {
-                            xhttpSettings["extra"] = parsedExtra
-                        }
+                streamSettings["network"] = "xhttp"
+                streamSettings["xhttpSettings"] = xhttpSettings
+            } else {
+                streamSettings["network"] = "tcp"
+                val tcpHeaderType = (sb["tcp_header_type"] as? String)?.trim()?.lowercase()
+                if (tcpHeaderType == "http") {
+                    val hostVal = (sb["tcp_host"] as? String)?.trim()?.takeIf { it.isNotBlank() }
+                    val pathVal = (sb["tcp_path"] as? String)?.trim()?.takeIf { it.isNotBlank() } ?: "/"
+                    val reqHeaders = mutableMapOf<String, Any>(
+                        "Connection" to listOf("keep-alive"),
+                        "Pragma" to "no-cache"
+                    )
+                    if (hostVal != null) {
+                        reqHeaders["Host"] = hostVal.split(",").map { it.trim() }.filter { it.isNotEmpty() }
                     }
+                    streamSettings["tcpSettings"] = mapOf(
+                        "header" to mapOf(
+                            "type" to "http",
+                            "request" to mapOf(
+                                "version" to "1.1",
+                                "method" to "GET",
+                                "path" to listOf(pathVal),
+                                "headers" to reqHeaders
+                            )
+                        )
+                    )
                 }
             }
-
-            val streamSettings = mutableMapOf<String, Any>(
-                "network" to "xhttp",
-                "xhttpSettings" to xhttpSettings
-            )
 
             val tlsMap = sb["tls"] as? Map<String, Any>
             val realityMap = tlsMap?.get("reality") as? Map<String, Any>

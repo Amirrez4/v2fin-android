@@ -273,7 +273,7 @@ class WalletApiClient(
             .header("Authorization", "Bearer $token")
             .post(payload.toRequestBody(jsonMedia))
             .build()
-        http.newCall(req).execute().use { it.isSuccessful }
+        AuthApiClient.executeResponseWithBootstrapFallback(http, req) { it.isSuccessful }
     }
 
     suspend fun getReferral(baseUrl: String, token: String): ReferralSummaryDto = withContext(Dispatchers.IO) {
@@ -300,7 +300,7 @@ class WalletApiClient(
     }
 
     private fun <T> execute(request: Request, clazz: Class<T>): T {
-        http.newCall(request).execute().use { resp ->
+        return AuthApiClient.executeResponseWithBootstrapFallback(http, request) { resp ->
             val raw = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
                 val detail = runCatching {
@@ -308,15 +308,15 @@ class WalletApiClient(
                 }.getOrNull()
                 throw IOException(detail?.takeIf { it.isNotBlank() } ?: "HTTP ${resp.code}: $raw")
             }
-            return gson.fromJson(raw, clazz)
+            gson.fromJson(raw, clazz)
         }
     }
 
     private fun <T> executeList(request: Request, typeToken: TypeToken<T>): T {
-        http.newCall(request).execute().use { resp ->
+        return AuthApiClient.executeResponseWithBootstrapFallback(http, request) { resp ->
             val raw = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: $raw")
-            return gson.fromJson(raw, typeToken.type)
+            gson.fromJson(raw, typeToken.type)
         }
     }
 }

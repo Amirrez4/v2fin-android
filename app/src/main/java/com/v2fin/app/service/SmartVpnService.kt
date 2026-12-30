@@ -107,6 +107,7 @@ class SmartVpnService : VpnService() {
     private var activeServerSinceMs: Long = 0L
     private var manualOverrideActive: Boolean = false
     private var isStopped: Boolean = true
+    private var pendingForceProbeAfterConnect: Boolean = false
     @Volatile
     private var currentNetworkContext: NetworkContext = NetworkContext()
     @Volatile
@@ -371,7 +372,7 @@ class SmartVpnService : VpnService() {
                         )
                     } else {
                         activeXhttpPortMap = emptyMap()
-                        val nonXhttpExists = loadedConfigs.any { !XraySidecarManager.isXhttpConfig(it) }
+                        val nonXhttpExists = loadedConfigs.any { !XraySidecarManager.needsXraySidecar(it) }
                         if (!nonXhttpExists) {
                             throw IllegalStateException(
                                 xrayResult.errorSummary.ifBlank { "فایل اجرایی libxray.so برای کانفیگ‌های XHTTP یافت نشد." }
@@ -388,7 +389,7 @@ class SmartVpnService : VpnService() {
                 }
 
                 val rawAvailableConfigs = if (activeXhttpPortMap.isEmpty()) {
-                    loadedConfigs.filterNot { XraySidecarManager.isXhttpConfig(it) }.ifEmpty { loadedConfigs }
+                    loadedConfigs.filterNot { XraySidecarManager.needsXraySidecar(it) }.ifEmpty { loadedConfigs }
                 } else {
                     loadedConfigs
                 }
@@ -584,6 +585,10 @@ class SmartVpnService : VpnService() {
                 startNetworkHandoverMonitor()
                 startPeriodicProbeLoop()
                 startFastHealthWatchdog()
+                if (pendingForceProbeAfterConnect) {
+                    pendingForceProbeAfterConnect = false
+                    triggerManualProbe()
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -890,7 +895,13 @@ class SmartVpnService : VpnService() {
     }
 
     private fun triggerManualProbe() {
-        if (!_status.value.isConnected) return
+        if (!_status.value.isConnected) {
+            pendingForceProbeAfterConnect = true
+            if (!_status.value.isConnecting) {
+                startTunnel()
+            }
+            return
+        }
         serviceScope.launch {
             runCoordinatedProbe(
                 priority = ProbePriority.MANUAL_PROBE,
@@ -916,7 +927,7 @@ class SmartVpnService : VpnService() {
             try {
                 val settings = repository.loadSettings()
                 val configsToProbe = if (activeXhttpPortMap.isEmpty()) {
-                    loadedConfigs.filterNot { XraySidecarManager.isXhttpConfig(it) }.ifEmpty { loadedConfigs }
+                    loadedConfigs.filterNot { XraySidecarManager.needsXraySidecar(it) }.ifEmpty { loadedConfigs }
                 } else {
                     loadedConfigs
                 }

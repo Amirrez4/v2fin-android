@@ -346,4 +346,48 @@ class ConfigParserAndGeneratorTest {
         assertEquals("13.140.95.158", tlsSettings.get("serverName").asString)
         assertEquals("chrome", tlsSettings.get("fingerprint").asString)
     }
+
+    @Test
+    fun routesVlessPostQuantumEncryptionTcpHttpToXraySidecarAndStripsFromSingBox() {
+        val enc = "mlkem768x25519plus.random.0rtt.100-111-1111.75-0-111.50-0-3333.MrXVZ06Ciq2JBkfuJv-h8v7x8cXenaUjIGdtHbk5nR8"
+        val uri = "vless://550e8400-e29b-41d4-a716-446655440004@185.178.35.169:8880" +
+            "?encryption=$enc&headerType=http&host=hetzner.com&path=%2F&security=none&type=tcp#VLESS-PQ-HTTP"
+        val configs = ConfigParser.parseBulkText(uri)
+        assertEquals(1, configs.size)
+
+        val cfg = configs[0]
+        assertTrue(XraySidecarManager.isVlessEncryptedConfig(cfg))
+        assertTrue(XraySidecarManager.needsXraySidecar(cfg))
+        assertEquals(enc, cfg.singBoxOutboundJson["encryption"])
+        assertEquals("http", cfg.singBoxOutboundJson["tcp_header_type"])
+        assertEquals("hetzner.com", cfg.singBoxOutboundJson["tcp_host"])
+
+        val sidecarJson = XraySidecarManager.generateSidecarConfigJson(configs)
+        val root = JsonParser.parseString(sidecarJson).asJsonObject
+        val out = root.getAsJsonArray("outbounds")[0].asJsonObject
+        val user = out.getAsJsonObject("settings")
+            .getAsJsonArray("vnext")[0].asJsonObject
+            .getAsJsonArray("users")[0].asJsonObject
+        assertEquals(enc, user.get("encryption").asString)
+        val stream = out.getAsJsonObject("streamSettings")
+        assertEquals("tcp", stream.get("network").asString)
+        assertEquals("none", stream.get("security").asString)
+        val hdr = stream.getAsJsonObject("tcpSettings").getAsJsonObject("header")
+        assertEquals("http", hdr.get("type").asString)
+        assertEquals("hetzner.com", hdr.getAsJsonObject("request").getAsJsonObject("headers").getAsJsonArray("Host")[0].asString)
+
+        val tempRulesDir = File(System.getProperty("java.io.tmpdir"), "smartv2ray_test_pq").apply { mkdirs() }
+        val mainJson = SingBoxConfigGenerator.generateConfigJson(
+            configs = configs,
+            initialTag = cfg.tag,
+            rulesDir = tempRulesDir,
+            iranGeoBypassEnabled = true,
+            forceDisableRuleSets = true
+        )
+        val sbOut = JsonParser.parseString(mainJson).asJsonObject
+            .getAsJsonArray("outbounds")
+            .first { it.asJsonObject.get("tag").asString == cfg.tag }.asJsonObject
+        assertEquals("socks", sbOut.get("type").asString)
+        assertEquals(XraySidecarManager.PRIMARY_BASE_PORT, sbOut.get("server_port").asInt)
+    }
 }

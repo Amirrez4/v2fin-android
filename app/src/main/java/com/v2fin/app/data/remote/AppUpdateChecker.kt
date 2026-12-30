@@ -49,7 +49,7 @@ object AppUpdateChecker {
             .url("$clean/api/v1/app/version")
             .get()
             .build()
-        http.newCall(req).execute().use { resp ->
+        AuthApiClient.executeResponseWithBootstrapFallback(http, req) { resp ->
             val raw = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
             gson.fromJson(raw, AppVersionInfoDto::class.java)

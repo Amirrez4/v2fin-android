@@ -49,11 +49,15 @@ class MainActivity : ComponentActivity() {
     private lateinit var telemetryRepository: TelemetryRepository
     private lateinit var authRepository: AuthRepository
 
+    private var pendingFastestProbeAfterPermission = false
+
     private val vpnPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
+        val runFastest = pendingFastestProbeAfterPermission
+        pendingFastestProbeAfterPermission = false
         if (result.resultCode == Activity.RESULT_OK) {
-            startVpnService()
+            if (runFastest) startForceProbeService() else startVpnService()
         }
     }
 
@@ -169,6 +173,7 @@ class MainActivity : ComponentActivity() {
                         },
                         onConnectClick = { requestVpnAndStart() },
                         onDisconnectClick = { stopVpnService() },
+                        onFindFastestClick = { requestFindFastestAndConnect() },
                         onSelectProxy = { tag ->
                             val intent = Intent(this@MainActivity, SmartVpnService::class.java).apply {
                                 action = SmartVpnService.ACTION_SELECT_PROXY
@@ -261,6 +266,23 @@ class MainActivity : ComponentActivity() {
     private fun startVpnService() {
         val intent = Intent(this, SmartVpnService::class.java).apply {
             action = SmartVpnService.ACTION_START
+        }
+        ContextCompat.startForegroundService(this, intent)
+    }
+
+    private fun requestFindFastestAndConnect() {
+        val prepareIntent = VpnService.prepare(this)
+        if (prepareIntent != null) {
+            pendingFastestProbeAfterPermission = true
+            vpnPermissionLauncher.launch(prepareIntent)
+        } else {
+            startForceProbeService()
+        }
+    }
+
+    private fun startForceProbeService() {
+        val intent = Intent(this, SmartVpnService::class.java).apply {
+            action = SmartVpnService.ACTION_FORCE_PROBE
         }
         ContextCompat.startForegroundService(this, intent)
     }

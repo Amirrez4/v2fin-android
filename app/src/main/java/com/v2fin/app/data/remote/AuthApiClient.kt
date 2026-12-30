@@ -155,7 +155,7 @@ class AuthApiClient(
                     val future = CompletableFuture.supplyAsync({
                         Dns.SYSTEM.lookup(hostname)
                     }, dnsExecutor)
-                    future.get(2500L, TimeUnit.MILLISECONDS)
+                    future.get(800L, TimeUnit.MILLISECONDS)
                         .filterNot { isPoisonedAddress(it) }
                 } catch (_: Exception) {
                     emptyList()
@@ -221,26 +221,112 @@ class AuthApiClient(
         fun createDefaultOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
             .proxySelector(vpnAwareProxySelector)
             .dns(resilientDns)
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
-            .writeTimeout(15, TimeUnit.SECONDS)
-            .callTimeout(25, TimeUnit.SECONDS)
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .writeTimeout(8, TimeUnit.SECONDS)
+            .callTimeout(10, TimeUnit.SECONDS)
             .build()
 
         fun createFragmentingOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
             .proxySelector(vpnAwareProxySelector)
             .dns(resilientDns)
-            .socketFactory(FragmentingSocketFactory())
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
-            .writeTimeout(15, TimeUnit.SECONDS)
-            .callTimeout(25, TimeUnit.SECONDS)
+            .socketFactory(FragmentingSocketFactory(chunkSize = 16, chunkDelayMs = 2L))
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .writeTimeout(8, TimeUnit.SECONDS)
+            .callTimeout(10, TimeUnit.SECONDS)
             .build()
+
+        private val sharedFragmentingClient: OkHttpClient by lazy { createFragmentingOkHttpClient() }
+
+        private fun isBlockedDomain(host: String): Boolean =
+            host.equals("tarazyar.top", ignoreCase = true) || host.endsWith(".tarazyar.top", ignoreCase = true)
+
+        private fun rewriteToBaseUrl(request: Request, baseUrl: String): Request {
+            val pathAndQuery = request.url.encodedPath +
+                (request.url.encodedQuery?.let { "?$it" }.orEmpty())
+            val altUrl = "${baseUrl.trimEnd('/')}$pathAndQuery"
+            return request.newBuilder().url(altUrl).build()
+        }
+
+        /**
+         * Fast zero-VPN request executor shared by AuthApiClient, WalletApiClient, and AppUpdateChecker.
+         *
+         * When VPN is disconnected and target host is the blocked domain `tarazyar.top`, skips waiting
+         * for poisoned DNS / reset SNI and dials the decrypted direct ingress IP base URL first (~250ms).
+         * On failure, immediately force-refreshes `bootstrap.enc` in parallel across mirrors and retries.
+         */
+        fun <T> executeResponseWithBootstrapFallback(
+            client: OkHttpClient,
+            request: Request,
+            parser: (okhttp3.Response) -> T
+        ): T {
+            val vpnConnected = runCatching { SmartVpnService.status.value.isConnected }.getOrDefault(false)
+            val originalHost = request.url.host
+            var lastErr: IOException? = null
+
+            // Fast path when VPN is off: dial direct bootstrap IP URL(s) FIRST (no blocked SNI!)
+            if (!vpnConnected && isBlockedDomain(originalHost)) {
+                val directBases = runCatching {
+                    BootstrapResolver.ensureFreshBaseUrls(forceRefresh = false)
+                }.getOrDefault(emptyList())
+                for (base in directBases) {
+                    val directReq = rewriteToBaseUrl(request, base)
+                    try {
+                        return client.newCall(directReq).execute().use(parser)
+                    } catch (e: IOException) {
+                        if (e is AuthApiException) throw e
+                        lastErr = e
+                    }
+                }
+                // Cached direct IP failed (e.g. rotated/filtered) -> force parallel refresh across mirrors
+                val refreshedBases = runCatching {
+                    BootstrapResolver.ensureFreshBaseUrls(forceRefresh = true)
+                }.getOrDefault(emptyList())
+                for (base in refreshedBases) {
+                    if (directBases.contains(base)) continue
+                    val directReq = rewriteToBaseUrl(request, base)
+                    try {
+                        return client.newCall(directReq).execute().use(parser)
+                    } catch (e: IOException) {
+                        if (e is AuthApiException) throw e
+                        lastErr = e
+                    }
+                }
+                // Last resort: try original domain with fast TLS ClientHello fragmentation
+                try {
+                    return sharedFragmentingClient.newCall(request).execute().use(parser)
+                } catch (e: IOException) {
+                    if (e is AuthApiException) throw e
+                    throw lastErr ?: e
+                }
+            }
+
+            // VPN connected (or non-blocked target): hit original URL directly through tunnel/proxy
+            try {
+                return client.newCall(request).execute().use(parser)
+            } catch (firstErr: IOException) {
+                if (firstErr is AuthApiException || vpnConnected) throw firstErr
+                val refreshedBases = runCatching {
+                    BootstrapResolver.ensureFreshBaseUrls(forceRefresh = true)
+                }.getOrDefault(emptyList())
+                for (base in refreshedBases) {
+                    val altReq = rewriteToBaseUrl(request, base)
+                    if (altReq.url == request.url) continue
+                    try {
+                        return client.newCall(altReq).execute().use(parser)
+                    } catch (e: IOException) {
+                        if (e is AuthApiException) throw e
+                        lastErr = e
+                    }
+                }
+                throw lastErr ?: firstErr
+            }
+        }
     }
 
     private val gson = Gson()
     private val httpClient: OkHttpClient = client ?: createDefaultOkHttpClient()
-    private val fragmentingHttpClient: OkHttpClient by lazy { client ?: createFragmentingOkHttpClient() }
 
     suspend fun login(
         username: String,
@@ -330,57 +416,26 @@ class AuthApiClient(
     }
 
     private fun <T> executeJson(request: Request, clazz: Class<T>): T {
-        try {
-            return executeSingle(httpClient, request, clazz)
+        return try {
+            executeResponseWithBootstrapFallback(httpClient, request) { response ->
+                val rawBody = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    val detail = try {
+                        gson.fromJson(rawBody, ApiErrorDetail::class.java)?.detail
+                    } catch (_: Exception) {
+                        null
+                    }
+                    val msg = detail?.takeIf { it.isNotBlank() }
+                        ?: "خطای سرور (${response.code})"
+                    throw AuthApiException(response.code, msg)
+                }
+                gson.fromJson(rawBody, clazz)
+                    ?: throw AuthApiException(response.code, "پاسخ خالی از سرور دریافت شد")
+            }
         } catch (e: AuthApiException) {
             throw e
-        } catch (firstErr: IOException) {
-            val vpnConnected = runCatching { SmartVpnService.status.value.isConnected }.getOrDefault(false)
-            if (vpnConnected) {
-                throw mapIoException(firstErr)
-            }
-            // Pre-VPN DPI/DNS bypass fallback: force-refresh encrypted bootstrap and retry with TLS ClientHello fragmentation
-            runCatching { BootstrapResolver.resolveBootstrapAddresses(request.url.host, forceRefresh = true) }
-            try {
-                return executeSingle(fragmentingHttpClient, request, clazz)
-            } catch (e: AuthApiException) {
-                throw e
-            } catch (fragErr: IOException) {
-                // Also try any alternate api_base_urls delivered inside bootstrap.enc
-                val pathAndQuery = request.url.encodedPath +
-                    (request.url.encodedQuery?.let { "?$it" }.orEmpty())
-                for (altBase in BootstrapResolver.getBootstrapBaseUrls()) {
-                    val altUrl = "${altBase.trimEnd('/')}$pathAndQuery"
-                    if (altUrl == request.url.toString()) continue
-                    val altReq = request.newBuilder().url(altUrl).build()
-                    try {
-                        return executeSingle(fragmentingHttpClient, altReq, clazz)
-                    } catch (e: AuthApiException) {
-                        throw e
-                    } catch (_: IOException) {
-                        // try next bootstrap base URL
-                    }
-                }
-                throw mapIoException(fragErr)
-            }
-        }
-    }
-
-    private fun <T> executeSingle(clientToUse: OkHttpClient, request: Request, clazz: Class<T>): T {
-        clientToUse.newCall(request).execute().use { response ->
-            val rawBody = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                val detail = try {
-                    gson.fromJson(rawBody, ApiErrorDetail::class.java)?.detail
-                } catch (_: Exception) {
-                    null
-                }
-                val msg = detail?.takeIf { it.isNotBlank() }
-                    ?: "خطای سرور (${response.code})"
-                throw AuthApiException(response.code, msg)
-            }
-            return gson.fromJson(rawBody, clazz)
-                ?: throw AuthApiException(response.code, "پاسخ خالی از سرور دریافت شد")
+        } catch (e: IOException) {
+            throw mapIoException(e)
         }
     }
 

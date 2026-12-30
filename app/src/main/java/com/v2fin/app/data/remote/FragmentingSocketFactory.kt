@@ -19,7 +19,7 @@ import javax.net.SocketFactory
 class FragmentingSocketFactory(
     private val delegate: SocketFactory = getDefault(),
     private val chunkSize: Int = 16,
-    private val chunkDelayMs: Long = 8L
+    private val chunkDelayMs: Long = 2L
 ) : SocketFactory() {
 
     override fun createSocket(): Socket = FragmentingSocket(chunkSize, chunkDelayMs)

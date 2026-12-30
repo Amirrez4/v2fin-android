@@ -36,14 +36,18 @@ object BootstrapResolver {
     private const val PREF_NAME = "v2fin_bootstrap_cache"
     private const val KEY_CACHED_IPS = "cached_api_ips_csv"
     private const val KEY_CACHED_BASE_URLS = "cached_api_base_urls_csv"
+    private const val KEY_CACHED_UPDATED_AT = "cached_updated_at"
     private const val KEY_CACHED_AT_MS = "cached_at_ms"
-    private const val CACHE_TTL_MS = 6L * 60L * 60L * 1000L // 6 hours
-    private const val MIN_FETCH_COOLDOWN_MS = 45_000L
+    private const val CACHE_TTL_MS = 30L * 60L * 1000L // 30 minutes
+    private const val MIN_FETCH_COOLDOWN_MS = 10_000L
     private const val GCM_IV_BYTES = 12
     private const val GCM_TAG_BITS = 128
 
     private val gson = Gson()
     private val lastFetchAttemptMs = AtomicLong(0L)
+    private val mirrorExecutor = java.util.concurrent.Executors.newFixedThreadPool(4) { r ->
+        Thread(r, "bootstrap-mirror").apply { isDaemon = true }
+    }
 
     @Volatile
     private var appContext: Context? = null
@@ -54,20 +58,33 @@ object BootstrapResolver {
     @Volatile
     private var inMemoryBaseUrls: List<String> = emptyList()
 
+    @Volatile
+    private var inMemoryUpdatedAt: Long = 0L
+
+    // Ordered by reliability & purge speed (gcore dropped due to stale CDN lag)
     private val defaultMirrors = listOf(
-        "https://cdn.jsdelivr.net/gh/Amirrez4/v2fin-android@main/bootstrap.enc",
-        "https://gcore.jsdelivr.net/gh/Amirrez4/v2fin-android@main/bootstrap.enc",
+        "https://raw.githubusercontent.com/Amirrez4/v2fin-android/main/bootstrap.enc",
         "https://fastly.jsdelivr.net/gh/Amirrez4/v2fin-android@main/bootstrap.enc",
-        "https://testingcf.jsdelivr.net/gh/Amirrez4/v2fin-android@main/bootstrap.enc",
-        "https://raw.githubusercontent.com/Amirrez4/v2fin-android/main/bootstrap.enc"
+        "https://cdn.jsdelivr.net/gh/Amirrez4/v2fin-android@main/bootstrap.enc",
+        "https://testingcf.jsdelivr.net/gh/Amirrez4/v2fin-android@main/bootstrap.enc"
     )
 
+    // Plain fast client for healthy CDN/GitHub mirrors (no ClientHello fragmentation sleep)
+    private val fastBootstrapHttp: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(4, TimeUnit.SECONDS)
+            .callTimeout(5, TimeUnit.SECONDS)
+            .build()
+    }
+
+    // Fragmenting fallback only if plain mirror fetch fails completely
     private val bootstrapHttp: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .socketFactory(FragmentingSocketFactory())
-            .connectTimeout(4, TimeUnit.SECONDS)
-            .readTimeout(5, TimeUnit.SECONDS)
-            .callTimeout(7, TimeUnit.SECONDS)
+            .socketFactory(FragmentingSocketFactory(chunkSize = 16, chunkDelayMs = 2L))
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(4, TimeUnit.SECONDS)
+            .callTimeout(5, TimeUnit.SECONDS)
             .build()
     }
 
@@ -81,11 +98,13 @@ object BootstrapResolver {
         if (cachedUrls.isNotEmpty()) {
             inMemoryBaseUrls = cachedUrls
         }
+        inMemoryUpdatedAt = loadCachedUpdatedAt()
     }
 
     /**
-     * Returns decrypted API server IPs (IPv4 + IPv6) from cache, refreshing from remote
-     * encrypted mirrors if the cache is empty or expired. Safe to call from DNS threads.
+     * Returns decrypted API server IPs (IPv4 + IPv6) from cache, refreshing in parallel across
+     * mirrors if the cache is empty, expired, or force-refreshed. Picks the payload with the
+     * highest `updated_at` so stale CDN mirrors can never overwrite a fresher IP.
      */
     fun resolveBootstrapAddresses(
         hostname: String,
@@ -97,7 +116,7 @@ object BootstrapResolver {
         val needsRefresh = forceRefresh || cached.isEmpty() || (now - cachedAt > CACHE_TTL_MS)
 
         val ips = if (needsRefresh && canAttemptFetch(now, forceRefresh)) {
-            fetchAndDecryptFromMirrors().takeIf { it.isNotEmpty() }?.also { fresh ->
+            fetchAndDecryptFromMirrors(forceRefresh).takeIf { it.isNotEmpty() }?.also { fresh ->
                 inMemoryIps = fresh
                 saveCachedIps(fresh, now)
             } ?: cached
@@ -113,46 +132,113 @@ object BootstrapResolver {
         }
     }
 
+    /**
+     * Ensures direct HTTPS API base URLs (e.g. `https://185.178.34.72`) are available without
+     * blocking on DNS-poisoned/SNI-blocked `tarazyar.top`.
+     */
+    fun ensureFreshBaseUrls(forceRefresh: Boolean = false): List<String> {
+        val now = System.currentTimeMillis()
+        val cached = inMemoryBaseUrls.ifEmpty { loadCachedBaseUrls() }
+        val cachedAt = loadCachedAtMs()
+        val needsRefresh = forceRefresh || cached.isEmpty() || (now - cachedAt > CACHE_TTL_MS)
+        if (needsRefresh && canAttemptFetch(now, forceRefresh)) {
+            val freshIps = fetchAndDecryptFromMirrors(forceRefresh)
+            if (freshIps.isNotEmpty()) {
+                inMemoryIps = freshIps
+                saveCachedIps(freshIps, now)
+            }
+        }
+        return inMemoryBaseUrls.ifEmpty { loadCachedBaseUrls() }
+    }
+
     private fun canAttemptFetch(nowMs: Long, force: Boolean): Boolean {
         val prev = lastFetchAttemptMs.get()
-        if (!force && nowMs - prev < MIN_FETCH_COOLDOWN_MS) return false
+        val cooldown = if (force) 2_500L else MIN_FETCH_COOLDOWN_MS
+        if (nowMs - prev < cooldown) return false
         return lastFetchAttemptMs.compareAndSet(prev, nowMs)
     }
 
-    private fun fetchAndDecryptFromMirrors(): List<String> {
+    internal fun selectFreshestPayload(candidates: List<BootstrapPayload>): BootstrapPayload? {
+        return candidates
+            .filter { it.apiIps.isNotEmpty() || it.apiIpv6.isNotEmpty() || it.apiBaseUrls.isNotEmpty() }
+            .maxByOrNull { it.updatedAt }
+    }
+
+    private fun fetchFromMirrorsParallel(client: OkHttpClient, keyHex: String, bypassCacheQuery: Boolean): BootstrapPayload? {
+        val futures = defaultMirrors.map { baseUrl ->
+            val url = if (bypassCacheQuery) "$baseUrl?t=${System.currentTimeMillis() / 1000}" else baseUrl
+            java.util.concurrent.CompletableFuture.supplyAsync({
+                runCatching {
+                    val req = Request.Builder()
+                        .url(url)
+                        .header("Cache-Control", "no-cache")
+                        .get()
+                        .build()
+                    client.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) return@use null
+                        val body = resp.body?.string()?.trim().orEmpty()
+                        if (body.isEmpty()) return@use null
+                        decryptPayload(body, keyHex)
+                    }
+                }.getOrNull()
+            }, mirrorExecutor)
+        }
+
+        val collected = java.util.Collections.synchronizedList(mutableListOf<BootstrapPayload>())
+        val latch = java.util.concurrent.CountDownLatch(futures.size)
+        var firstSuccessAtMs = 0L
+        futures.forEach { f ->
+            f.whenComplete { payload, _ ->
+                if (payload != null) {
+                    collected.add(payload)
+                    if (firstSuccessAtMs == 0L) {
+                        firstSuccessAtMs = System.currentTimeMillis()
+                    }
+                }
+                latch.countDown()
+            }
+        }
+
+        // Wait up to 4.5s total, or 900ms grace after the first mirror answers so fresher mirrors win
+        val start = System.currentTimeMillis()
+        while (latch.count > 0) {
+            val elapsed = System.currentTimeMillis() - start
+            if (elapsed >= 4_500L) break
+            if (firstSuccessAtMs > 0L && System.currentTimeMillis() - firstSuccessAtMs >= 900L) break
+            runCatching { latch.await(100L, TimeUnit.MILLISECONDS) }
+        }
+        return selectFreshestPayload(collected.toList())
+    }
+
+    private fun fetchAndDecryptFromMirrors(forceRefresh: Boolean): List<String> {
         val keyHex = BuildConfig.BOOTSTRAP_KEY_HEX.trim()
         if (keyHex.length != 64) return emptyList()
 
-        for (url in defaultMirrors) {
-            val payload = runCatching {
-                val req = Request.Builder().url(url).get().build()
-                bootstrapHttp.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return@use null
-                    val body = resp.body?.string()?.trim().orEmpty()
-                    if (body.isEmpty()) return@use null
-                    decryptPayload(body, keyHex)
-                }
-            }.getOrNull()
+        val payload = fetchFromMirrorsParallel(fastBootstrapHttp, keyHex, bypassCacheQuery = forceRefresh)
+            ?: fetchFromMirrorsParallel(bootstrapHttp, keyHex, bypassCacheQuery = forceRefresh)
+            ?: return emptyList()
 
-            if (payload != null) {
-                val combined = (payload.apiIps + payload.apiIpv6)
-                    .map { it.trim().trim('[', ']') }
-                    .filter { isValidSafeIp(it) }
-                    .distinct()
-                val urls = payload.apiBaseUrls
-                    .map { it.trim().trimEnd('/') }
-                    .filter { it.startsWith("https://") || it.startsWith("http://") }
-                    .distinct()
-                if (urls.isNotEmpty()) {
-                    inMemoryBaseUrls = urls
-                    saveCachedBaseUrls(urls)
-                }
-                if (combined.isNotEmpty()) {
-                    return combined
-                }
-            }
+        if (payload.updatedAt > 0L && payload.updatedAt < inMemoryUpdatedAt && inMemoryIps.isNotEmpty() && !forceRefresh) {
+            return inMemoryIps
         }
-        return emptyList()
+        if (payload.updatedAt > 0L) {
+            inMemoryUpdatedAt = payload.updatedAt
+            saveCachedUpdatedAt(payload.updatedAt)
+        }
+
+        val combined = (payload.apiIps + payload.apiIpv6)
+            .map { it.trim().trim('[', ']') }
+            .filter { isValidSafeIp(it) }
+            .distinct()
+        val urls = payload.apiBaseUrls
+            .map { it.trim().trimEnd('/') }
+            .filter { it.startsWith("https://") || it.startsWith("http://") }
+            .distinct()
+        if (urls.isNotEmpty()) {
+            inMemoryBaseUrls = urls
+            saveCachedBaseUrls(urls)
+        }
+        return combined
     }
 
     internal fun decryptPayload(base64Token: String, keyHex: String): BootstrapPayload? {
@@ -231,6 +317,20 @@ object BootstrapResolver {
             .edit()
             .putString(KEY_CACHED_IPS, ips.joinToString(","))
             .putLong(KEY_CACHED_AT_MS, nowMs)
+            .apply()
+    }
+
+    private fun loadCachedUpdatedAt(): Long {
+        val ctx = appContext ?: return 0L
+        return ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getLong(KEY_CACHED_UPDATED_AT, 0L)
+    }
+
+    private fun saveCachedUpdatedAt(updatedAt: Long) {
+        val ctx = appContext ?: return
+        ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putLong(KEY_CACHED_UPDATED_AT, updatedAt)
             .apply()
     }
 }

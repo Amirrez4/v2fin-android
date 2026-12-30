@@ -219,8 +219,9 @@ class SmartProbeManager(
             if (currentConfig != null && currentAlive) {
                 topCandidates.add(currentConfig)
             }
+            val speedTestLimit = if (forceFullTest) 20 else TOP_CANDIDATES_FOR_SPEED
             for ((cfg, _) in sortedSurvivors) {
-                if (topCandidates.size >= TOP_CANDIDATES_FOR_SPEED) break
+                if (topCandidates.size >= speedTestLimit) break
                 if (topCandidates.none { it.tag == cfg.tag }) {
                     topCandidates.add(cfg)
                 }
@@ -309,28 +310,38 @@ class SmartProbeManager(
                         recentFailures = recentFailures[cfg.tag] ?: 0
                     )
 
-                    val decision = hysteresisPolicy.evaluate(
-                        current = currentCandidate,
-                        candidate = newCandidate,
-                        hysteresisMargin = settings.hysteresisMargin,
-                        activeServerSinceMs = activeSinceNow,
-                        nowMs = System.currentTimeMillis(),
-                        manualOverrideActive = manualOverrideActive,
-                        allowAutoOptimizeOnManual = settings.allowAutoOptimizeOnManual
+                    val forceBetter = forceFullTest && (
+                        !currentAlive || currentBestMetrics == null || score > currentBestMetrics.score
                     )
+                    val decision = if (forceBetter) {
+                        null
+                    } else {
+                        hysteresisPolicy.evaluate(
+                            current = currentCandidate,
+                            candidate = newCandidate,
+                            hysteresisMargin = settings.hysteresisMargin,
+                            activeServerSinceMs = activeSinceNow,
+                            nowMs = System.currentTimeMillis(),
+                            manualOverrideActive = manualOverrideActive,
+                            allowAutoOptimizeOnManual = settings.allowAutoOptimizeOnManual
+                        )
+                    }
 
-                    if (decision.shouldSwitch) {
+                    if (forceBetter || decision?.shouldSwitch == true) {
                         currentAlive = true
                         activeTagNow = cfg.tag
                         activeSinceNow = System.currentTimeMillis()
                         currentBestMetrics = metrics
                         switchedCount++
-                        if (decision.isEmergency) {
+                        val isEmergency = decision?.isEmergency == true || !currentAlive
+                        if (forceBetter) {
+                            onLog("انتخاب سریع‌ترین سرور در تست دستی: ${cfg.name} ($sStr Mbps | پایداری $stStr% | ${avgTtfb}ms)")
+                        } else if (decision?.isEmergency == true) {
                             onLog("اتصال اضطراری به سرور سالم تاییدشده: ${cfg.name} ($sStr Mbps | پایداری $stStr%)")
                         } else {
-                            onLog("ارتقای هوشمند به ${cfg.name} ($sStr Mbps | پایداری $stStr%) — ${decision.reason}")
+                            onLog("ارتقای هوشمند به ${cfg.name} ($sStr Mbps | پایداری $stStr%) — ${decision?.reason.orEmpty()}")
                         }
-                        onSwitchProxy(cfg, metrics, decision.isEmergency)
+                        onSwitchProxy(cfg, metrics, isEmergency)
                     }
                 }
 

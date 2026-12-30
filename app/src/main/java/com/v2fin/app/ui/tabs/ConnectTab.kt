@@ -68,7 +68,10 @@ fun ConnectTab(
     statusMessage: String = "",
     errorReason: String = "",
     isSyncing: Boolean = false,
+    isProbing: Boolean = false,
+    probeStageMessage: String = "",
     onToggleConnection: () -> Unit,
+    onFindFastestClick: () -> Unit = {},
     onSyncClick: () -> Unit,
 ) {
     val ringBrush = when (state) {
@@ -230,6 +233,56 @@ fun ConnectTab(
         }
 
         Spacer(modifier = Modifier.height(14.dp))
+
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(enabled = !isProbing, onClick = onFindFastestClick),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (isProbing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.dp,
+                        color = V2FinColors.Emerald,
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.Bolt,
+                        contentDescription = null,
+                        tint = V2FinColors.Emerald,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isProbing) {
+                            probeStageMessage.ifBlank { "در حال تست دقیق همه کانفیگ‌ها..." }
+                        } else {
+                            "تست دقیق همه کانفیگ‌ها و اتصال به سریع‌ترین"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = V2FinColors.Emerald,
+                    )
+                    Text(
+                        text = "بررسی سرعت و پینگ تمام سرورها و اتصال خودکار به بهترین سرور",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
 
         Card(
             modifier = Modifier

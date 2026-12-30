@@ -98,6 +98,10 @@ object ConfigParser {
 
             val security = uri.getQueryParameter("security")?.takeIf { it.isNotBlank() } ?: "none"
             val type = uri.getQueryParameter("type")?.takeIf { it.isNotBlank() } ?: "tcp"
+            val encryption = uri.getQueryParameter("encryption")?.takeIf {
+                it.isNotBlank() && !it.equals("none", ignoreCase = true)
+            }
+            val headerType = uri.getQueryParameter("headerType")?.takeIf { it.isNotBlank() }
             val sni = uri.getQueryParameter("sni")?.takeIf { it.isNotBlank() } ?: host
             val fp = uri.getQueryParameter("fp")?.takeIf { it.isNotBlank() } ?: "chrome"
             val rawFlow = uri.getQueryParameter("flow")?.takeIf { it.isNotBlank() }
@@ -119,6 +123,14 @@ object ConfigParser {
                 "uuid" to uuid,
                 "packet_encoding" to "xudp"
             )
+            if (!encryption.isNullOrBlank()) {
+                outbound["encryption"] = encryption
+            }
+            if (type.equals("tcp", ignoreCase = true) && headerType.equals("http", ignoreCase = true)) {
+                outbound["tcp_header_type"] = "http"
+                uri.getQueryParameter("host")?.takeIf { it.isNotBlank() }?.let { outbound["tcp_host"] = it }
+                uri.getQueryParameter("path")?.takeIf { it.isNotBlank() }?.let { outbound["tcp_path"] = it }
+            }
             if (!flow.isNullOrBlank()) {
                 outbound["flow"] = flow
             }

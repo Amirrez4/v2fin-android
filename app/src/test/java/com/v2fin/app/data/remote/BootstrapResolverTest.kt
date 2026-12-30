@@ -59,4 +59,24 @@ class BootstrapResolverTest {
         assertFalse(BootstrapResolver.isValidSafeIp("127.0.0.1"))
         assertFalse(BootstrapResolver.isValidSafeIp(""))
     }
+
+    @Test
+    fun selectsFreshestPayloadAcrossStaleAndNewMirrors() {
+        val stale = BootstrapPayload(
+            version = 1,
+            apiIps = listOf("13.140.86.122"),
+            apiBaseUrls = listOf("https://13.140.86.122"),
+            updatedAt = 1798360735L
+        )
+        val fresh = BootstrapPayload(
+            version = 1,
+            apiIps = listOf("185.178.34.72"),
+            apiBaseUrls = listOf("https://185.178.34.72"),
+            updatedAt = 1798597196L
+        )
+        val picked = BootstrapResolver.selectFreshestPayload(listOf(stale, fresh))
+        assertNotNull(picked)
+        assertEquals(listOf("185.178.34.72"), picked!!.apiIps)
+        assertEquals(listOf("https://185.178.34.72"), picked.apiBaseUrls)
+    }
 }

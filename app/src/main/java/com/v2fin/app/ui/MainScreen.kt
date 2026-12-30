@@ -92,6 +92,7 @@ fun MainScreen(
     onLanguageChange: (AppLanguage) -> Unit,
     onConnectClick: () -> Unit,
     onDisconnectClick: () -> Unit,
+    onFindFastestClick: () -> Unit = {},
     onSelectProxy: (String) -> Unit = {},
     onSyncNowClick: () -> Unit,
     onLogoutClick: () -> Unit,
@@ -350,6 +351,8 @@ fun MainScreen(
                     statusMessage = vpnStatus.statusMessage,
                     errorReason = vpnStatus.errorReason,
                     isSyncing = isSyncing,
+                    isProbing = vpnStatus.isProbing,
+                    probeStageMessage = vpnStatus.probeStageMessage,
                     onToggleConnection = {
                         if (connState == ConnectionUiState.CONNECTED ||
                             connState == ConnectionUiState.CONNECTING ||
@@ -365,6 +368,18 @@ fun MainScreen(
                             onSyncNowClick()
                         } else {
                             onConnectClick()
+                        }
+                    },
+                    onFindFastestClick = {
+                        if (repository.loadConfigs().isEmpty()) {
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.connect_no_configs),
+                                Toast.LENGTH_LONG,
+                            ).show()
+                            onSyncNowClick()
+                        } else {
+                            onFindFastestClick()
                         }
                     },
                     onSyncClick = onSyncNowClick,
